@@ -18,8 +18,12 @@ import {
   type CurrencyBalance,
   type PayoutOverview,
 } from "@/lib/payouts/overview";
+import {
+  computeEarningsBreakdown,
+  type EarningsBreakdown,
+} from "@/lib/payouts/earningsBreakdown";
 
-export type { CurrencyBalance, PayoutOverview };
+export type { CurrencyBalance, PayoutOverview, EarningsBreakdown };
 
 export async function fetchPayoutOverview(creator: {
   handle?: string | null;
@@ -48,6 +52,7 @@ export async function fetchPayoutOverview(creator: {
             creatorCurrency: data.creatorCurrency,
             withdrawThreshold: data.withdrawThreshold,
             perCurrencyBalances: data.perCurrencyBalances,
+            ...(data.earningsBreakdown ? { earningsBreakdown: data.earningsBreakdown } : {}),
           };
         }
       }
@@ -57,17 +62,49 @@ export async function fetchPayoutOverview(creator: {
   }
 
   const creatorRef = doc(db, "creators", creator.handle);
-  const snap = await getDoc(creatorRef);
+  const [snap, currenciesSnap, incomeSnap, txUidSnap, txHandleSnap] = await Promise.all([
+    getDoc(creatorRef),
+    getDocs(collection(db, "currencies")),
+    creator.uid
+      ? getDocs(query(collection(db, "creatorIncome"), where("creatorUid", "==", creator.uid))).catch(
+          () => null,
+        )
+      : Promise.resolve(null),
+    creator.uid
+      ? getDocs(query(collection(db, "transactions"), where("creatorUid", "==", creator.uid))).catch(
+          () => null,
+        )
+      : Promise.resolve(null),
+    getDocs(query(collection(db, "transactions"), where("creatorId", "==", creator.handle))).catch(
+      () => null,
+    ),
+  ]);
   if (!snap.exists()) return null;
 
   const data = snap.data() as Record<string, unknown>;
-
-  const currenciesSnap = await getDocs(collection(db, "currencies"));
   const policies = currenciesSnap.docs.map(
     (currencyDoc) => currencyDoc.data() as { code?: unknown; payoutThreshold?: unknown },
   );
 
-  return buildPayoutOverview(data, policies);
+  const txMap = new Map<string, Record<string, unknown> & { id: string }>();
+  for (const txSnap of [txUidSnap, txHandleSnap]) {
+    for (const d of txSnap?.docs ?? []) {
+      txMap.set(d.id, { id: d.id, ...(d.data() as Record<string, unknown>) });
+    }
+  }
+  const incomeDocs = (incomeSnap?.docs ?? []).map((d) => ({
+    id: d.id,
+    ...(d.data() as Record<string, unknown>),
+  }));
+
+  const overview = buildPayoutOverview(data, policies);
+  return {
+    ...overview,
+    earningsBreakdown: computeEarningsBreakdown({
+      incomeDocs,
+      transactionDocs: Array.from(txMap.values()),
+    }),
+  };
 }
 
 export function subscribeToCreatorPayouts(

@@ -238,8 +238,12 @@ export function StepComposer() {
       try {
         const response = await sendCommsEmail("content_new", {
           creatorId: creator.handle,
+          creatorUid: creator.uid,
           creatorName: creator?.name || "Creator",
+          emailBrandName: creator?.emailBrandName || "",
           creatorHandle: creator?.handle,
+          creatorLogoUrl: creator?.emailBrandLogo || creator?.profilePicture || "",
+          contentKind: type,
           contentTitle: title.trim(),
           contentDescription: content,
           contentType: isGated ? "private" : "public",

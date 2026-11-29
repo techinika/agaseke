@@ -116,8 +116,12 @@ export default function PostForm() {
       try {
         const response = await sendCommsEmail("content_new", {
           creatorId: creator.handle,
+          creatorUid: creator.uid,
           creatorName: creator?.name || "Creator",
+          emailBrandName: creator?.emailBrandName || "",
           creatorHandle: creator?.handle,
+          creatorLogoUrl: creator?.emailBrandLogo || creator?.profilePicture || "",
+          contentKind: newPost.type,
           contentTitle: newPost.title,
           contentDescription: newPost.description,
           contentType: newPost.isPrivate ? "private" : "public",

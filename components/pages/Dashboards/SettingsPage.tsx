@@ -26,6 +26,7 @@ import {
   ImageIcon,
   Users,
   BadgeCheck,
+  Mail,
 } from "lucide-react";
 import { auth, db } from "@/db/firebase";
 import {
@@ -300,6 +301,10 @@ export default function CreatorSettings() {
         gatheringsEnabled: creatorData.gatheringsEnabled ?? false,
         communityEnabled: creatorData.communityEnabled ?? false,
         focus: creatorData.focus || [],
+        emailBrandName: creatorData.emailBrandName || "",
+        emailBrandLogo: creatorData.emailBrandLogo || "",
+        supportThankYouEnabled: creatorData.supportThankYouEnabled ?? true,
+        supportThankYouMessage: creatorData.supportThankYouMessage || "",
       };
 
       await updateDoc(doc(db, "creators", creator.handle), updateData);
@@ -1108,6 +1113,127 @@ export default function CreatorSettings() {
                   </div>
                 </div>
               )}
+
+              <div className="space-y-6 border-t border-line pt-6">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <div className="rounded-control bg-brand-soft p-2.5 text-brand-strong">
+                      <Mail className="size-5" aria-hidden="true" />
+                    </div>
+                    <div className="space-y-1">
+                      <h3 className="font-display text-title font-bold text-fg">
+                        Custom Email Branding &amp; Thank-You Note
+                      </h3>
+                      <p className="text-label text-muted-fg">
+                        Send signed-in supporters an automatic thank-you email from{" "}
+                        <span className="font-semibold text-fg">
+                          {creatorData?.handle}@mail.agaseke.me
+                        </span>{" "}
+                        and newsletters from{" "}
+                        <span className="font-semibold text-fg">
+                          {creatorData?.handle}@comms.agaseke.me
+                        </span>
+                        .
+                      </p>
+                    </div>
+                  </div>
+                  <div className="w-14 shrink-0">
+                    <Switch
+                      checked={creatorData?.supportThankYouEnabled !== false}
+                      onCheckedChange={(checked) =>
+                        handleUpdate("supportThankYouEnabled", checked)
+                      }
+                      label={
+                        <span className="sr-only">
+                          Send automatic supporter thank-you email
+                        </span>
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <Input
+                    label="Email Display Brand Name"
+                    type="text"
+                    value={creatorData?.emailBrandName ?? ""}
+                    placeholder={creatorData?.name || creatorData?.handle || "Your brand name"}
+                    onChange={(e) => handleUpdate("emailBrandName", e.target.value)}
+                    hint="Appears as the sender name and email header"
+                  />
+                  <FormField
+                    id="creator-email-addresses"
+                    label="Your Custom Sender Addresses"
+                  >
+                    <div className="space-y-1 rounded-control border border-line bg-surface-sunken px-3.5 py-2.5 text-caption text-muted-fg">
+                      <p className="truncate font-semibold text-fg">
+                        {creatorData?.handle}@mail.agaseke.me{" "}
+                        <span className="font-normal text-muted-fg">
+                          (Thank-you emails)
+                        </span>
+                      </p>
+                      <p className="truncate font-semibold text-fg">
+                        {creatorData?.handle}@comms.agaseke.me{" "}
+                        <span className="font-normal text-muted-fg">
+                          (Newsletters &amp; broadcasts)
+                        </span>
+                      </p>
+                    </div>
+                  </FormField>
+                </div>
+
+                <Textarea
+                  label="Custom Thank-You Message for Signed-In Supporters"
+                  value={creatorData?.supportThankYouMessage || ""}
+                  onChange={(e) =>
+                    handleUpdate("supportThankYouMessage", e.target.value)
+                  }
+                  placeholder="Hi [NAME], thank you so much for supporting my work! Your support helps keep new articles and projects coming."
+                  hint="Supports [NAME] to personalize the supporter's name. Your profile photo and brand name appear in the email header with 'Sent via Agaseke' in the footer."
+                  className="min-h-28 resize-y"
+                />
+
+                <div className="overflow-hidden rounded-card border border-line bg-surface-sunken">
+                  <div className="flex flex-col items-center gap-2 bg-brand-strong px-4 py-5 text-center text-on-brand">
+                    {(creatorData?.emailBrandLogo || creatorData?.profilePicture) && (
+                      <MediaImage
+                        src={
+                          creatorData?.emailBrandLogo || creatorData?.profilePicture || ""
+                        }
+                        alt={
+                          creatorData?.emailBrandName ||
+                          creatorData?.name ||
+                          creatorData?.handle ||
+                          "Brand logo"
+                        }
+                        unoptimized
+                        aspectRatio="1 / 1"
+                        className="size-12 rounded-full border-2 border-surface object-cover"
+                      />
+                    )}
+                    <p className="font-display text-body-lg font-bold">
+                      {creatorData?.emailBrandName?.trim() ||
+                        creatorData?.name ||
+                        creatorData?.handle}
+                    </p>
+                  </div>
+                  <div className="space-y-2 bg-surface px-5 py-4 text-label text-fg">
+                    <p className="font-bold">
+                      Thank you from{" "}
+                      {creatorData?.emailBrandName?.trim() ||
+                        creatorData?.name ||
+                        creatorData?.handle}
+                    </p>
+                    <p className="whitespace-pre-line text-muted-fg">
+                      {creatorData?.supportThankYouMessage?.trim() ||
+                        "Hi [NAME],\n\nThank you so much for your support! It means a lot and helps keep this work going."}
+                    </p>
+                  </div>
+                  <div className="border-t border-line bg-surface px-4 py-3 text-center text-caption text-muted-fg">
+                    Sent via Agaseke
+                  </div>
+                </div>
+              </div>
             </Card>
           )}
 

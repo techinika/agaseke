@@ -134,10 +134,54 @@ async function signV4(params: {
   return { authorization, amzDate, payloadHash };
 }
 
+export const ALLOWED_CREATOR_SENDER_DOMAINS = [
+  "mail.agaseke.me",
+  "comms.agaseke.me",
+] as const;
+
+export type CreatorSenderDomain = (typeof ALLOWED_CREATOR_SENDER_DOMAINS)[number];
+
+export function sanitizeDisplayName(raw: string | undefined | null, fallback = "Agaseke"): string {
+  const cleaned = String(raw || "")
+    .replace(/[\r\n\0\t<>"]/g, " ")
+    .replace(/\\/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 78);
+  return cleaned || fallback;
+}
+
+export function normalizeCreatorHandleForEmail(rawHandle: unknown): string | null {
+  if (typeof rawHandle !== "string") return null;
+  const cleaned = rawHandle.trim().replace(/^@+/, "").toLowerCase();
+  if (!cleaned || cleaned.includes("..")) return null;
+  if (!/^[a-z0-9][a-z0-9._-]{0,62}$/.test(cleaned)) return null;
+  return cleaned;
+}
+
+export function buildCreatorSenderAddress(params: {
+  displayName?: string | null;
+  handle?: unknown;
+  domain: CreatorSenderDomain;
+  fallbackFrom?: string;
+}): string | undefined {
+  if (!ALLOWED_CREATOR_SENDER_DOMAINS.includes(params.domain)) {
+    return params.fallbackFrom;
+  }
+  const cleanHandle = normalizeCreatorHandleForEmail(params.handle);
+  if (!cleanHandle) {
+    return params.fallbackFrom;
+  }
+  const safeName = sanitizeDisplayName(params.displayName, cleanHandle);
+  return `${safeName} <${cleanHandle}@${params.domain}>`;
+}
+
 export interface SesEmailInput {
   to: string[];
   cc?: string[];
   bcc?: string[];
+  from?: string;
+  replyTo?: string[];
   subject: string;
   html: string;
   text: string;
@@ -152,15 +196,19 @@ export async function sendSesEmail(env: Env, input: SesEmailInput): Promise<stri
     throw new Error("AWS SES credentials are not configured");
   }
 
-  const { to, cc = [], bcc = [], subject, html, text } = input;
+  const { to, cc = [], bcc = [], from, replyTo = [], subject, html, text } = input;
+  const safeDefaultFrom = `${sanitizeDisplayName(env.FROM_NAME, "Agaseke")} <${env.FROM_EMAIL}>`;
+  const fromEmailAddress =
+    from && !/[\r\n\0]/.test(from) && from.includes("@") ? from : safeDefaultFrom;
 
   const payload = JSON.stringify({
-    FromEmailAddress: `${env.FROM_NAME} <${env.FROM_EMAIL}>`,
+    FromEmailAddress: fromEmailAddress,
     Destination: {
       ToAddresses: to,
       ...(cc.length > 0 ? { CcAddresses: cc } : {}),
       ...(bcc.length > 0 ? { BccAddresses: bcc } : {}),
     },
+    ...(replyTo.length > 0 ? { ReplyToAddresses: replyTo } : {}),
     Content: {
       Simple: {
         Subject: { Data: subject },

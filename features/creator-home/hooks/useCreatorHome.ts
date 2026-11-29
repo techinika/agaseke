@@ -8,7 +8,7 @@ import {
   type CreatorHomeData,
   type CreatorHomeStats,
 } from "../api";
-import type { CreatorHomeSupport } from "../types";
+import type { CreatorHomeSupport, CreatorHomeTransaction } from "../types";
 
 export function useCreatorHome() {
   const { creator } = useAuth();
@@ -40,6 +40,7 @@ export function useCreatorHome() {
 
   const stats: CreatorHomeStats | null = data?.stats ?? null;
   const supports: CreatorHomeSupport[] = data?.supports ?? [];
+  const transactions: CreatorHomeTransaction[] = data?.transactions ?? [];
 
-  return { creator, stats, supports, loading, error, refetch: fetchHomeData };
+  return { creator, stats, supports, transactions, loading, error, refetch: fetchHomeData };
 }

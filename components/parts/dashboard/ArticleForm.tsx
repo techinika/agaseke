@@ -257,7 +257,6 @@ export default function ArticleForm({ articleId }: ArticleFormProps) {
       : articleToPlainText(cleanBody, SHORT_DESC_MAX);
 
     const nextStatus: "draft" | "published" = publish ? "published" : "draft";
-    const isExistingDraft = !!articleId && status === "draft";
 
     let finalSlug = (slugTouched ? slug.trim() : slugify(title)) || "";
     const hasSlug = !!finalSlug;
@@ -265,47 +264,6 @@ export default function ArticleForm({ articleId }: ArticleFormProps) {
     setSaving(publish ? "publish" : "draft");
     try {
       let destination = backHref;
-
-      if (publish && isExistingDraft) {
-        await updateDoc(doc(db, "creatorContent", articleId), {
-          title: title.trim(),
-          ...(hasSlug && { slug: finalSlug }),
-          description: desc,
-          shortDescription: desc,
-          htmlContent: cleanBody,
-          coverUrl: activeCoverUrl || null,
-          contentUrl: activeCoverUrl || null,
-          isPrivate,
-          visibility,
-          requiredTierIds: visibility === "tier" ? requiredTierIds : [],
-          requiredTierNames: visibility === "tier" ? requiredTierNames : [],
-          status: "published",
-          publishedAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        try {
-          const response = await sendCommsEmail("content_new", {
-            creatorId: creator.handle,
-            creatorName: creator.name || "Creator",
-            creatorHandle: creator.handle,
-            contentTitle: title.trim(),
-            contentDescription: desc,
-            contentType: isPrivate ? "private" : "public",
-            contentId: articleId,
-          });
-          if (response.success && response.recipientCount > 0) {
-            toast.success(
-              `Notified ${response.recipientCount} supporter(s) about your new article!`,
-            );
-          }
-        } catch (notifyError) {
-          console.error("Failed to notify supporters:", notifyError);
-          toast.error(`Could not notify supporters: ${String(notifyError)}`);
-        }
-        toast.success("Article published!");
-        router.push(backHref);
-        return;
-      }
 
       if (hasSlug) {
         const slugSnap = await getDocs(
@@ -333,7 +291,7 @@ export default function ArticleForm({ articleId }: ArticleFormProps) {
         }
       }
 
-      const wasPublished = articleId && status === "published";
+      const wasPublished = Boolean(articleId && status === "published");
       const shouldNotify = publish && (!articleId || !wasPublished);
 
       const payload: Record<string, unknown> = {
@@ -355,6 +313,8 @@ export default function ArticleForm({ articleId }: ArticleFormProps) {
         payload.publishedAt = serverTimestamp();
       }
 
+      let publishedDocId = articleId || "";
+
       if (articleId) {
         await updateDoc(doc(db, "creatorContent", articleId), payload);
         toast.success(
@@ -373,33 +333,41 @@ export default function ArticleForm({ articleId }: ArticleFormProps) {
           createdAt: serverTimestamp(),
           views: 0,
         });
+        publishedDocId = docRef.id;
 
         toast.success(publish ? "Article published!" : "Draft saved");
 
-        if (shouldNotify) {
-          try {
-            const response = await sendCommsEmail("content_new", {
-              creatorId: creator.handle,
-              creatorName: creator?.name || "Creator",
-              creatorHandle: creator?.handle,
-              contentTitle: title.trim(),
-              contentDescription: desc,
-              contentType: isPrivate ? "private" : "public",
-              contentId: docRef.id,
-            });
-            if (response.success && response.recipientCount > 0) {
-              toast.success(
-                `Notified ${response.recipientCount} supporter(s) about your new article!`,
-              );
-            }
-          } catch (notifyError) {
-            console.error("Failed to notify supporters:", notifyError);
-            toast.error(`Could not notify supporters: ${String(notifyError)}`);
-          }
-        }
-
         if (!publish) {
           destination = `/creator/content/articles/${docRef.id}`;
+        }
+      }
+
+      if (shouldNotify && publishedDocId) {
+        try {
+          const response = await sendCommsEmail("content_new", {
+            creatorId: creator.handle,
+            creatorUid: creator.uid,
+            creatorName: creator?.name || "Creator",
+            emailBrandName: creator?.emailBrandName || "",
+            creatorHandle: creator?.handle,
+            creatorLogoUrl: creator?.emailBrandLogo || creator?.profilePicture || "",
+            contentKind: "article",
+            contentSlug: hasSlug ? finalSlug : undefined,
+            contentTitle: title.trim(),
+            contentDescription: desc,
+            htmlContent: cleanBody,
+            coverUrl: !isPrivate && activeCoverUrl ? activeCoverUrl : undefined,
+            contentType: isPrivate ? "private" : "public",
+            contentId: publishedDocId,
+          });
+          if (response.success && response.recipientCount > 0) {
+            toast.success(
+              `Notified ${response.recipientCount} supporter(s) about your new article!`,
+            );
+          }
+        } catch (notifyError) {
+          console.error("Failed to notify supporters:", notifyError);
+          toast.error(`Could not notify supporters: ${String(notifyError)}`);
         }
       }
 

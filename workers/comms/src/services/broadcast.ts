@@ -1,4 +1,6 @@
 import type { EmailService, EmailTemplateData } from "../types";
+import { buildCreatorSenderAddress } from "../ses";
+import { fetchCreatorBranding } from "./helpers";
 import {
   escapeHtml,
   plainTextToEmailHtml,
@@ -23,15 +25,27 @@ export const broadcast: EmailService = {
     }
     return { to: emails, recipientMeta };
   },
+  async resolveSender(data, env) {
+    const handle = typeof data.creatorHandle === "string" ? data.creatorHandle.trim() : "";
+    if (!handle) return undefined;
+    const branding = await fetchCreatorBranding(handle, env, data);
+    return buildCreatorSenderAddress({
+      displayName: branding.brandName,
+      handle,
+      domain: "comms.agaseke.me",
+    });
+  },
   buildSubject(data) {
     return typeof data.subject === "string" ? data.subject : "";
   },
-  async buildTemplateData(data): Promise<EmailTemplateData> {
+  async buildTemplateData(data, env): Promise<EmailTemplateData> {
     const rawSubject = typeof data.subject === "string" ? data.subject : "";
     const rawHtml = typeof data.htmlMessage === "string" ? data.htmlMessage : "";
     const rawText = typeof data.message === "string" ? data.message : "";
     const rawSenderName =
       typeof data.senderName === "string" ? data.senderName.trim() : "";
+    const creatorHandle =
+      typeof data.creatorHandle === "string" ? data.creatorHandle.trim() : "";
 
     const bodyHtml = rawHtml.trim()
       ? sanitizeEmailHtml(rawHtml)
@@ -40,6 +54,24 @@ export const broadcast: EmailService = {
     const safeCtaUrl = sanitizeEmailUrl(data.ctaUrl);
     const rawCtaText =
       typeof data.ctaText === "string" ? data.ctaText.trim().slice(0, 80) : "";
+
+    if (creatorHandle) {
+      const branding = await fetchCreatorBranding(creatorHandle, env, data);
+      const safeBrandName = escapeHtml(branding.brandName);
+      return {
+        headerColor: "#ea580c",
+        headerTitle: safeBrandName,
+        whiteLabel: true,
+        brandName: branding.brandName,
+        brandLogoUrl: branding.brandLogoUrl,
+        title: escapeHtml(rawSubject),
+        body: `<div class="agaseke-broadcast-body">${bodyHtml}</div>`,
+        ...(safeCtaUrl && rawCtaText
+          ? { ctaText: escapeHtml(rawCtaText), ctaUrl: safeCtaUrl }
+          : {}),
+        footerNote: `From ${safeBrandName} · You received this update because you support ${safeBrandName}.`,
+      };
+    }
 
     const safeSenderName = rawSenderName ? escapeHtml(rawSenderName) : "";
 

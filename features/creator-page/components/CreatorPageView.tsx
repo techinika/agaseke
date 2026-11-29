@@ -30,6 +30,7 @@ export interface CreatorPageViewProps {
   onCloseShare: () => void;
   isLoggedIn: boolean;
   isCommunityMember?: boolean;
+  supporterCount?: number;
   showCreateBanner: boolean;
   children: ReactNode;
 }
@@ -51,6 +52,7 @@ export function CreatorPageView({
   onCloseShare,
   isLoggedIn,
   isCommunityMember = false,
+  supporterCount,
   showCreateBanner,
   children,
 }: CreatorPageViewProps) {
@@ -73,6 +75,7 @@ export function CreatorPageView({
         isLoggedIn={isLoggedIn}
         communityEnabled={creator.communityEnabled === true}
         isCommunityMember={isCommunityMember}
+        supporterCount={supporterCount}
         bookingEnabled={creator.bookingEnabled === true}
         onShare={onShare}
         onSupport={onSupport}

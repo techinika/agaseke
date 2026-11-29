@@ -9,8 +9,10 @@ import {
   fetchFeaturedPartners,
   fetchPrivatePosts,
   fetchPublicPosts,
+  fetchUniqueSupporterCount,
   isSupportingCreator,
 } from "../api";
+import { countUniqueSupporters } from "../supporterCount";
 import type {
   CreatorPageCreator,
   CreatorPageInitialData,
@@ -39,10 +41,16 @@ export function useCreatorPageData(username: string, initial: CreatorPageInitial
   const [error, setError] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [referralId, setReferralId] = useState<string | null>(initial.referralId ?? null);
+  const [supporterCount, setSupporterCount] = useState<number>(
+    typeof initial.supporterCount === "number"
+      ? initial.supporterCount
+      : countUniqueSupporters({ supporterUids: initial.creator?.supporterUids }),
+  );
 
   const hasInitialCreator = Boolean(initial.creator);
   const hasInitialPosts = initial.publicPosts !== undefined;
   const hasInitialPartners = initial.partners !== undefined;
+  const hasInitialSupporterCount = typeof initial.supporterCount === "number";
 
   useEffect(() => {
     if (hasInitialCreator || !username) return;
@@ -165,6 +173,22 @@ export function useCreatorPageData(username: string, initial: CreatorPageInitial
     };
   }, [creatorUid, hasInitialPartners, reloadKey]);
 
+  useEffect(() => {
+    if (!creatorHandle || (hasInitialSupporterCount && reloadKey === 0)) return;
+    let cancelled = false;
+    const uids = creator?.supporterUids ?? null;
+
+    void fetchUniqueSupporterCount(creatorHandle, uids)
+      .then((count) => {
+        if (!cancelled) setSupporterCount(count);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [creatorHandle, creator?.supporterUids, hasInitialSupporterCount, reloadKey]);
+
   const viewCounted = useRef(false);
 
   useEffect(() => {
@@ -202,6 +226,7 @@ export function useCreatorPageData(username: string, initial: CreatorPageInitial
     loading,
     error,
     referralId,
+    supporterCount,
     retry,
   };
 }

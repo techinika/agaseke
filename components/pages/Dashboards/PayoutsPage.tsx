@@ -19,8 +19,10 @@ import {
   subscribeToCreatorWithdrawRequests,
   subscribeToLatestVerificationRequest,
   type CurrencyBalance,
+  type EarningsBreakdown,
   type WithdrawalQuote,
 } from "@/lib/payoutsService";
+import type { EarningsSource } from "@/lib/payouts/earningsBreakdown";
 import { useAuth } from "@/auth/AuthContext";
 import { toast } from "sonner";
 import { EmptyState } from "./payoutspage/index";
@@ -58,6 +60,7 @@ export default function PayoutsPage() {
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [verificationRequest, setVerificationRequest] = useState<any>(null);
   const [perCurrencyBalances, setPerCurrencyBalances] = useState<CurrencyBalance[]>([]);
+  const [earningsBreakdown, setEarningsBreakdown] = useState<EarningsBreakdown | null>(null);
 
   const activeBalance = perCurrencyBalances.find(
     (balance) => balance.currency === creatorCurrency,
@@ -86,6 +89,7 @@ export default function PayoutsPage() {
         setCreatorCurrency(overview.creatorCurrency);
         setWithdrawThreshold(overview.withdrawThreshold);
         setPerCurrencyBalances(overview.perCurrencyBalances);
+        setEarningsBreakdown(overview.earningsBreakdown ?? null);
       })
       .catch(() => {});
 
@@ -230,6 +234,7 @@ export default function PayoutsPage() {
         setCreatorCurrency(overview.creatorCurrency);
         setWithdrawThreshold(overview.withdrawThreshold);
         setPerCurrencyBalances(overview.perCurrencyBalances);
+        setEarningsBreakdown(overview.earningsBreakdown ?? null);
       }
       setWithdrawStep(2);
     } catch (e) {
@@ -361,6 +366,18 @@ export default function PayoutsPage() {
                     </h2>
                   ))}
                 </div>
+                {earningsBreakdown &&
+                  Object.keys(earningsBreakdown.communityByCurrency).length > 0 && (
+                    <p className="mt-3 text-caption font-semibold text-brand-strong">
+                      Community subscriptions:{" "}
+                      {Object.entries(earningsBreakdown.communityByCurrency)
+                        .map(
+                          ([cur, amt]) =>
+                            `${amt.toLocaleString()} ${getCurrencySymbol(cur)}`,
+                        )
+                        .join(" · ")}
+                    </p>
+                  )}
               </Card>
 
               <Card className="p-6">
@@ -449,6 +466,65 @@ export default function PayoutsPage() {
                 );
               })}
             </Card>
+
+            {(earningsBreakdown?.sources.length || creator?.communityEnabled) && (
+              <Card className="mb-8 space-y-4 p-6">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-caption font-bold uppercase tracking-widest text-muted-fg">
+                    Earnings by Source
+                  </p>
+                  {creator?.communityEnabled && (
+                    <Badge tone="brand">Community enabled</Badge>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
+                  {(() => {
+                    const sourceLabels: Record<EarningsSource, string> = {
+                      community: "Community subscriptions",
+                      support: "Support & gifts",
+                      store: "Store orders",
+                      booking: "Bookings",
+                      gathering: "Gatherings",
+                      referral: "Referral commissions",
+                      other: "Other",
+                    };
+                    const entries = [...(earningsBreakdown?.sources ?? [])];
+                    if (
+                      creator?.communityEnabled &&
+                      !entries.some((e) => e.source === "community")
+                    ) {
+                      entries.unshift({
+                        source: "community",
+                        amounts: [{ currency: creatorCurrency, amount: 0 }],
+                      });
+                    }
+                    return entries.map((entry) => (
+                      <div
+                        key={entry.source}
+                        className="rounded-control border border-line bg-surface-sunken p-4"
+                      >
+                        <p className="text-caption font-semibold text-muted-fg">
+                          {sourceLabels[entry.source]}
+                        </p>
+                        <div className="mt-1 space-y-0.5">
+                          {entry.amounts.map((item) => (
+                            <p
+                              key={item.currency}
+                              className="text-body-lg font-black tabular-nums text-fg"
+                            >
+                              {item.amount.toLocaleString()}{" "}
+                              <span className="text-caption font-bold text-muted-fg">
+                                {getCurrencySymbol(item.currency)}
+                              </span>
+                            </p>
+                          ))}
+                        </div>
+                      </div>
+                    ));
+                  })()}
+                </div>
+              </Card>
+            )}
 
             <Card className="overflow-hidden">
               <Tabs

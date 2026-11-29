@@ -100,6 +100,7 @@ export default function CreatorPage({
   partners: initialPartners,
   publicPosts: initialPublicPosts,
   referralId: initialReferralId,
+  supporterCount: initialSupporterCount,
 }: CreatorPageProps) {
   const { user, isLoggedIn, isCreator } = useAuth();
   const data = useCreatorPageData(username, {
@@ -108,6 +109,7 @@ export default function CreatorPage({
     partners: initialPartners,
     publicPosts: initialPublicPosts,
     referralId: initialReferralId,
+    supporterCount: initialSupporterCount,
   });
   const [supportOpen, setSupportOpen] = useState(false);
   const [joinTier, setJoinTier] = useState<CommunityTierView | null>(null);
@@ -350,6 +352,7 @@ export default function CreatorPage({
         onCloseShare={() => setShareOpen(false)}
         isLoggedIn={isLoggedIn}
         isCommunityMember={data.isCommunityMember}
+        supporterCount={data.supporterCount}
         showCreateBanner={!isCreator}
       >
         {tabContent}

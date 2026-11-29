@@ -4,6 +4,7 @@ import { cache } from "react";
 import CreatorPage from "@/features/creator-page/CreatorPage";
 import CreatorSchema from "@/components/seo/CreatorSchma";
 import type { CreatorPageCreator } from "@/features/creator-page/types";
+import { countUniqueSupporters } from "@/features/creator-page/supporterCount";
 import { adminDb, admin } from "@/db/firebaseAdmin";
 import { Metadata } from "next";
 import { baseUrl } from "@/lib/baseUrl";
@@ -59,7 +60,7 @@ async function getPublicProfileData(username: string) {
     }
   };
 
-  const [partnersSnap, postsSnap, referralSnap] = await Promise.all([
+  const [partnersSnap, postsSnap, referralSnap, supportedSnap, subsSnap] = await Promise.all([
     safe(
       () =>
         adminDb
@@ -89,7 +90,38 @@ async function getPublicProfileData(username: string) {
           null,
         )
       : Promise.resolve(null),
+    safe(
+      () =>
+        adminDb
+          .collection("supportedCreators")
+          .where("creatorId", "in", handle !== creatorId ? [handle, creatorId] : [handle])
+          .get(),
+      null,
+    ),
+    safe(
+      () =>
+        adminDb
+          .collection("communitySubscriptions")
+          .where("creatorHandle", "==", handle)
+          .get(),
+      null,
+    ),
   ]);
+
+  const supporterCount = countUniqueSupporters({
+    supporterUids:
+      creator.supporterUids && typeof creator.supporterUids === "object"
+        ? (creator.supporterUids as Record<string, unknown> | string[])
+        : null,
+    supportedRows: (supportedSnap?.docs ?? []).map((d) => ({
+      id: d.id,
+      ...(d.data() as Record<string, unknown>),
+    })),
+    communitySubscriptions: (subsSnap?.docs ?? []).map((d) => ({
+      id: d.id,
+      ...(d.data() as Record<string, unknown>),
+    })),
+  });
 
   const partners = partnersSnap?.docs
     ? partnersSnap.docs.map((d) => ({ id: d.id, ...d.data() }))
@@ -126,6 +158,7 @@ async function getPublicProfileData(username: string) {
     partners: serialize(partners),
     publicPosts,
     referralId,
+    supporterCount,
   };
 }
 
@@ -233,6 +266,7 @@ async function page({ params }: { params: Promise<{ username: string }> }) {
         partners={data.partners}
         publicPosts={data.publicPosts}
         referralId={data.referralId}
+        supporterCount={data.supporterCount}
       />
     </>
   );

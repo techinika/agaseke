@@ -30,6 +30,7 @@ export interface CreatorPageCreator {
   communityEnabled?: boolean;
   communityTiers?: CommunityTierView[];
   bookingEnabled?: boolean;
+  supporterUids?: Record<string, boolean>;
 }
 
 export interface CreatorPageProfile {
@@ -64,4 +65,5 @@ export interface CreatorPageInitialData {
   partners?: CreatorPagePartner[];
   publicPosts?: CreatorPagePost[];
   referralId?: string | null;
+  supporterCount?: number;
 }

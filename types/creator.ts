@@ -65,4 +65,8 @@ export interface Creator {
   verifiedAccountName?: string;
   verifiedBankName?: string;
   verifiedSwiftCode?: string;
+  emailBrandName?: string;
+  emailBrandLogo?: string;
+  supportThankYouEnabled?: boolean;
+  supportThankYouMessage?: string;
 }

@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { useCreatorHome } from "./hooks/useCreatorHome";
 import { Avatar } from "@/components/ui/Avatar";
-import { Badge } from "@/components/ui/Badge";
+import { Badge, type BadgeTone } from "@/components/ui/Badge";
 import { Button, buttonClasses } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -23,10 +23,71 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { Money } from "@/components/ui/Money";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { formatDistanceToNow } from "date-fns";
+import { formatMoney } from "@/lib/format/money";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
+import type { EarningsSource } from "@/lib/payouts/earningsBreakdown";
+import type { CreatorHomeTransaction, CreatorHomeTransactionType } from "./types";
 
 const LOADING_COUNT = 4;
+
+const SUCCESS_STATUSES = new Set(["successful", "success", "paid", "completed", "applied"]);
+
+const SOURCE_LABELS: Record<EarningsSource, string> = {
+  community: "Community subscriptions",
+  support: "Support & gifts",
+  store: "Store orders",
+  booking: "Bookings",
+  gathering: "Gatherings",
+  referral: "Referral commissions",
+  other: "Other",
+};
+
+function getTransactionTypeLabel(type: CreatorHomeTransactionType): string {
+  switch (type) {
+    case "community":
+      return t("creatorHome.txTypeCommunity");
+    case "store":
+      return t("creatorHome.txTypeStore");
+    case "booking":
+      return t("creatorHome.txTypeBooking");
+    case "gathering":
+      return t("creatorHome.txTypeGathering");
+    case "gift":
+      return t("creatorHome.txTypeGift");
+    case "support":
+    default:
+      return t("creatorHome.txTypeSupport");
+  }
+}
+
+function getTransactionTypeTone(type: CreatorHomeTransactionType): BadgeTone {
+  switch (type) {
+    case "community":
+      return "brand";
+    case "store":
+      return "info";
+    case "booking":
+    case "gathering":
+      return "success";
+    case "gift":
+    case "support":
+    default:
+      return "neutral";
+  }
+}
+
+function getTransactionStatusBadge(status?: string): { label: string; tone: BadgeTone } | null {
+  const normalized = (status || "successful").trim().toLowerCase();
+  if (SUCCESS_STATUSES.has(normalized)) return null;
+  if (normalized === "pending" || normalized === "processing" || normalized === "initiated") {
+    return { label: t("creatorHome.txStatusPending"), tone: "warning" };
+  }
+  if (normalized === "cancelled" || normalized === "canceled" || normalized === "stalled") {
+    return { label: t("creatorHome.txStatusCancelled"), tone: "neutral" };
+  }
+  return { label: t("creatorHome.txStatusFailed"), tone: "danger" };
+}
 
 function formatSupportRelativeTime(value: unknown): string | null {
   if (!value) return null;
@@ -52,12 +113,39 @@ function formatSupportRelativeTime(value: unknown): string | null {
 }
 
 export function CreatorHome() {
-  const { creator, stats, supports, loading, error, refetch } = useCreatorHome();
+  const { creator, stats, supports, transactions, loading, error, refetch } = useCreatorHome();
   const unverified = creator && !creator.verified;
   const currency = stats?.currency || "";
   const balances = stats?.perCurrencyBalances ?? [];
   const pendingBalances = balances.filter((b) => b.pending > 0 || b.currency === currency);
   const earningsBalances = balances.filter((b) => b.earnings > 0 || b.currency === currency);
+  const communityEntries = Object.entries(stats?.earningsBreakdown?.communityByCurrency ?? {}).filter(
+    ([, amt]) => amt > 0,
+  );
+  const recentTransactions: CreatorHomeTransaction[] =
+    transactions && transactions.length > 0
+      ? transactions
+      : (supports ?? []).map((s) => ({
+          id: s.id,
+          type: "support" as const,
+          name: s.name,
+          amount: s.amount,
+          currency: s.currency,
+          createdAt: s.createdAt,
+          anonymous: s.anonymous,
+          status: "successful",
+        }));
+
+  const breakdownEntries = (() => {
+    const entries = [...(stats?.earningsBreakdown?.sources ?? [])];
+    if (creator?.communityEnabled && !entries.some((e) => e.source === "community")) {
+      entries.unshift({
+        source: "community",
+        amounts: [{ currency: currency || "RWF", amount: 0 }],
+      });
+    }
+    return entries;
+  })();
 
   const shareCreatorLink = () => {
     if (typeof navigator !== "undefined" && navigator.share) {
@@ -216,6 +304,15 @@ export function CreatorHome() {
                 className="text-body-lg font-bold text-fg tabular-nums"
               />
             )}
+            {communityEntries.length > 0 && (
+              <p className="mt-1 text-caption font-semibold text-brand-strong">
+                {t("creatorHome.communityEarningsLabel", {
+                  amount: communityEntries
+                    .map(([cur, amt]) => formatMoney(amt, cur))
+                    .join(" · "),
+                })}
+              </p>
+            )}
           </div>
           <Link
             href="/creator/payouts"
@@ -281,12 +378,48 @@ export function CreatorHome() {
         </Card>
       </div>
 
+      {breakdownEntries.length > 0 && (
+        <Card className="mb-6 p-4">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <p className="text-label font-semibold text-muted-fg">
+              {t("creatorHome.earningsBreakdownTitle")}
+            </p>
+            {creator?.communityEnabled && (
+              <Badge tone="brand">{t("creatorHome.txTypeCommunity")}</Badge>
+            )}
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3">
+            {breakdownEntries.map((entry) => (
+              <div
+                key={entry.source}
+                className="rounded-control border border-line bg-surface-sunken px-3 py-2.5"
+              >
+                <p className="text-caption font-semibold text-muted-fg">
+                  {SOURCE_LABELS[entry.source]}
+                </p>
+                <div className="mt-1 space-y-0.5">
+                  {entry.amounts.map((item) => (
+                    <div key={item.currency}>
+                      <Money
+                        value={item.amount}
+                        currency={item.currency}
+                        className="text-body font-bold text-fg"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
       <section className="mb-8">
         <h2 className="text-title font-bold text-fg mb-4 flex items-center gap-2">
           <Heart className="size-5 text-brand-strong" aria-hidden="true" />
           {t("creatorHome.recentSupports")}
         </h2>
-        {supports.length === 0 ? (
+        {recentTransactions.length === 0 ? (
           <EmptyState
             title={t("creatorHome.noSupportsYet")}
             description={t("creatorHome.noSupportsBody")}
@@ -298,30 +431,52 @@ export function CreatorHome() {
           />
         ) : (
           <div className="space-y-2">
-            {supports.map((support) => {
-              const relativeTime = formatSupportRelativeTime(support.createdAt);
+            {recentTransactions.map((tx) => {
+              const relativeTime = formatSupportRelativeTime(tx.createdAt);
+              const statusBadge = getTransactionStatusBadge(tx.status);
+              const subtitleParts: string[] = [];
+              if (tx.detail) {
+                subtitleParts.push(tx.detail);
+              } else if (tx.type === "support" || tx.type === "gift") {
+                subtitleParts.push(
+                  tx.anonymous
+                    ? t("creatorHome.anonymousLabel")
+                    : t("creatorHome.supportedYou"),
+                );
+              } else {
+                subtitleParts.push(getTransactionTypeLabel(tx.type));
+              }
+              if (relativeTime) {
+                subtitleParts.push(relativeTime);
+              }
+
               return (
-                <Card key={support.id} className="p-3 flex items-center gap-3">
+                <Card key={tx.id} className="p-3 flex items-center gap-3">
                   <Avatar
-                    src={support.anonymous ? null : undefined}
-                    name={support.name}
+                    src={tx.anonymous ? null : undefined}
+                    name={tx.name}
                     size="sm"
                     className="shrink-0"
                   />
                   <div className="min-w-0 flex-1">
-                    <p className="text-body font-semibold text-fg truncate">
-                      {support.name}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-body font-semibold text-fg truncate">
+                        {tx.name}
+                      </p>
+                      <Badge tone={getTransactionTypeTone(tx.type)}>
+                        {getTransactionTypeLabel(tx.type)}
+                      </Badge>
+                      {statusBadge && (
+                        <Badge tone={statusBadge.tone}>{statusBadge.label}</Badge>
+                      )}
+                    </div>
                     <p className="text-caption text-muted-fg truncate">
-                      {support.anonymous
-                        ? t("creatorHome.anonymousLabel")
-                        : t("creatorHome.supportedYou")}
-                      {relativeTime ? ` · ${relativeTime}` : ""}
+                      {subtitleParts.join(" · ")}
                     </p>
                   </div>
                   <Money
-                    value={support.amount}
-                    currency={support.currency}
+                    value={tx.amount}
+                    currency={tx.currency}
                     className="font-bold text-fg shrink-0"
                   />
                 </Card>

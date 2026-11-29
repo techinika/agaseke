@@ -311,8 +311,12 @@ export default function SupportersPage() {
         message: plainText,
         ...(cleanHtml ? { htmlMessage: cleanHtml } : {}),
         ...(ctaText && safeCtaUrl ? { ctaText, ctaUrl: safeCtaUrl } : {}),
-        senderName: creator?.name || creator?.handle || "",
+        senderName:
+          creator?.emailBrandName?.trim() || creator?.name || creator?.handle || "",
+        emailBrandName: creator?.emailBrandName?.trim() || "",
         creatorHandle: creator?.handle || "",
+        creatorLogoUrl:
+          creator?.emailBrandLogo || creator?.profilePicture || "",
         targetLabel: "supporters",
       });
 

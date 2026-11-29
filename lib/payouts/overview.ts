@@ -14,6 +14,8 @@ import {
   type PayoutCurrency,
 } from "./currency";
 
+import type { EarningsBreakdown } from "./earningsBreakdown";
+
 export interface PayoutCurrencyPolicy {
   code?: unknown;
   payoutThreshold?: unknown;
@@ -31,6 +33,7 @@ export interface PayoutOverview {
   creatorCurrency: PayoutCurrency;
   withdrawThreshold: number | null;
   perCurrencyBalances: CurrencyBalance[];
+  earningsBreakdown?: EarningsBreakdown;
 }
 
 function finiteNumber(value: unknown): number {

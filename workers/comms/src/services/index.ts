@@ -6,7 +6,7 @@ import { gatheringCreated, gatheringRsvp, gatheringCheckin, gatheringDeclined, g
 import { storeOrder, storeStatus } from "./store";
 import { messageNew, messageDigest } from "./message";
 import { payoutProcessed } from "./payout";
-import { supportReceived } from "./support";
+import { supportReceived, supportThankYou } from "./support";
 import { contentNew, contentComment, contentLikesMilestone } from "./content";
 import { verificationRequest, verificationFeedback } from "./verification";
 import { withdrawalRequest } from "./withdrawal";
@@ -31,6 +31,7 @@ const registry: Partial<Record<EmailPurpose, EmailService>> = {
   message_digest: messageDigest,
   payout_processed: payoutProcessed,
   support_received: supportReceived,
+  support_thank_you: supportThankYou,
   content_new: contentNew,
   content_comment: contentComment,
   content_likes_milestone: contentLikesMilestone,

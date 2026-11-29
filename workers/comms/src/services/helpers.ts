@@ -62,12 +62,23 @@ async function firestoreFetch(env: Env, path: string): Promise<Record<string, un
   return res.json() as Promise<Record<string, unknown>>;
 }
 
+type FirestoreFieldValue = {
+  stringValue?: string;
+  booleanValue?: boolean;
+  integerValue?: string;
+  doubleValue?: number;
+};
+
+type FirestoreDoc = {
+  fields?: Record<string, FirestoreFieldValue>;
+};
+
 async function firestoreRunQuery(
   env: Env,
   collectionId: string,
   fieldPath: string,
   value: { stringValue: string },
-): Promise<Array<{ document?: { fields?: Record<string, { stringValue?: string }> } }>> {
+): Promise<Array<{ document?: FirestoreDoc }>> {
   const token = await getFirestoreToken(env);
   if (!token) return [];
 
@@ -94,64 +105,265 @@ async function firestoreRunQuery(
   });
 
   if (!res.ok) return [];
-  return (await res.json()) as Array<{
-    document?: { fields?: Record<string, { stringValue?: string }> };
-  }>;
+  return (await res.json()) as Array<{ document?: FirestoreDoc }>;
+}
+
+const SKIPPED_SUB_STATUSES = new Set([
+  "pending",
+  "initiated",
+  "failed",
+  "cancelled",
+  "expired",
+  "abandoned",
+]);
+
+function normalizeEmailCandidate(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || !trimmed.includes("@")) return null;
+  return trimmed;
+}
+
+export async function fetchProfileContact(
+  uid: string,
+  env: Env,
+): Promise<{ email: string; displayName: string }> {
+  if (!uid || uid === "anonymous" || !env?.FIREBASE_PROJECT_ID) {
+    return { email: "", displayName: "" };
+  }
+  const profile = await firestoreFetch(env, `profiles/${uid}`);
+  const fields = (profile?.fields || {}) as Record<string, FirestoreFieldValue>;
+  return {
+    email: normalizeEmailCandidate(fields.email?.stringValue) || "",
+    displayName: (fields.displayName?.stringValue || "").trim(),
+  };
+}
+
+export interface CreatorBrandingInfo {
+  creatorHandle: string;
+  creatorUid: string;
+  creatorEmail: string;
+  brandName: string;
+  brandLogoUrl: string;
+  supportThankYouMessage: string;
+  supportThankYouEnabled: boolean;
+}
+
+export async function fetchCreatorBranding(
+  creatorHandle: string,
+  env: Env | undefined,
+  data: Record<string, unknown> = {},
+): Promise<CreatorBrandingInfo> {
+  const cleanHandle = (creatorHandle || "").trim().replace(/^@+/, "");
+  let docFields: Record<string, FirestoreFieldValue> = {};
+
+  if (cleanHandle && env?.FIREBASE_PROJECT_ID && env?.FIREBASE_CLIENT_EMAIL && env?.FIREBASE_PRIVATE_KEY) {
+    try {
+      const creatorDoc = await firestoreFetch(env, `creators/${cleanHandle}`);
+      if (creatorDoc?.fields) {
+        docFields = creatorDoc.fields as Record<string, FirestoreFieldValue>;
+      }
+    } catch (err) {
+      console.error("fetchCreatorBranding error:", err);
+    }
+  }
+
+  const brandName =
+    (typeof data.emailBrandName === "string" && data.emailBrandName.trim()) ||
+    (docFields.emailBrandName?.stringValue || "").trim() ||
+    (typeof data.senderName === "string" && data.senderName.trim()) ||
+    (typeof data.creatorName === "string" && data.creatorName.trim()) ||
+    (docFields.name?.stringValue || "").trim() ||
+    cleanHandle ||
+    "Creator";
+
+  const brandLogoUrl =
+    (typeof data.creatorLogoUrl === "string" && data.creatorLogoUrl.trim()) ||
+    (typeof data.emailBrandLogo === "string" && data.emailBrandLogo.trim()) ||
+    (docFields.emailBrandLogo?.stringValue || "").trim() ||
+    (docFields.profilePicture?.stringValue || "").trim() ||
+    "";
+
+  const supportThankYouMessage =
+    (typeof data.customMessage === "string" && data.customMessage.trim()) ||
+    (typeof data.supportThankYouMessage === "string" && data.supportThankYouMessage.trim()) ||
+    (docFields.supportThankYouMessage?.stringValue || "").trim() ||
+    "";
+
+  const docThankYouEnabled = docFields.supportThankYouEnabled?.booleanValue;
+  const supportThankYouEnabled =
+    typeof data.supportThankYouEnabled === "boolean"
+      ? data.supportThankYouEnabled
+      : docThankYouEnabled !== false;
+
+  return {
+    creatorHandle: cleanHandle,
+    creatorUid:
+      (typeof data.creatorUid === "string" && data.creatorUid.trim()) ||
+      (docFields.uid?.stringValue || "").trim(),
+    creatorEmail:
+      (typeof data.creatorEmail === "string" && data.creatorEmail.trim()) ||
+      (docFields.email?.stringValue || "").trim(),
+    brandName,
+    brandLogoUrl,
+    supportThankYouMessage,
+    supportThankYouEnabled,
+  };
+}
+
+export interface ContentDocFallback {
+  title: string;
+  slug: string;
+  htmlContent: string;
+  description: string;
+  coverUrl: string;
+  type: string;
+  isPrivate: boolean;
+}
+
+export async function fetchContentDoc(
+  contentId: string,
+  env: Env,
+): Promise<ContentDocFallback | null> {
+  if (!contentId || !env?.FIREBASE_PROJECT_ID) return null;
+  try {
+    const docData = await firestoreFetch(env, `creatorContent/${contentId}`);
+    if (!docData?.fields) return null;
+    const fields = docData.fields as Record<string, FirestoreFieldValue>;
+    return {
+      title: fields.title?.stringValue || "",
+      slug: fields.slug?.stringValue || "",
+      htmlContent: fields.htmlContent?.stringValue || "",
+      description: fields.shortDescription?.stringValue || fields.description?.stringValue || "",
+      coverUrl: fields.coverUrl?.stringValue || fields.contentUrl?.stringValue || "",
+      type: fields.type?.stringValue || "",
+      isPrivate: Boolean(fields.isPrivate?.booleanValue),
+    };
+  } catch (err) {
+    console.error("fetchContentDoc error:", err);
+    return null;
+  }
 }
 
 export async function fetchSupporters(
   creatorId: string,
   env: Env,
+  options?: { creatorUid?: string; creatorHandle?: string },
 ): Promise<{ emails: string[]; names: Record<string, string> }> {
   const empty = { emails: [], names: {} };
-  if (!creatorId) return empty;
+  const handle = (options?.creatorHandle || creatorId || "").trim();
+  const uid = (options?.creatorUid || "").trim();
+  if (!handle && !uid) return empty;
 
   try {
-    const results = await firestoreRunQuery(env, "supportedCreators", "creatorId", {
-      stringValue: creatorId,
-    });
-    const docs = results.flatMap((result) => result.document ? [result.document] : []);
-    console.log("[comms] fetchSupporters query", {
-      creatorId,
-      results,
-      docCount: docs.length,
-    });
+    const queries: Array<Promise<Array<{ document?: FirestoreDoc }>>> = [];
+    if (handle) {
+      queries.push(
+        firestoreRunQuery(env, "supportedCreators", "creatorId", { stringValue: handle }),
+      );
+      queries.push(
+        firestoreRunQuery(env, "communitySubscriptions", "creatorHandle", {
+          stringValue: handle,
+        }),
+      );
+    }
+    if (uid && uid !== handle) {
+      queries.push(
+        firestoreRunQuery(env, "supportedCreators", "creatorId", { stringValue: uid }),
+      );
+    }
+
+    const queryResults = await Promise.all(queries);
+    const supportDocs: FirestoreDoc[] = [];
+    const subscriptionDocs: FirestoreDoc[] = [];
+
+    if (handle) {
+      supportDocs.push(
+        ...(queryResults[0] || []).flatMap((r) => (r.document ? [r.document] : [])),
+      );
+      subscriptionDocs.push(
+        ...(queryResults[1] || []).flatMap((r) => (r.document ? [r.document] : [])),
+      );
+      if (uid && uid !== handle && queryResults[2]) {
+        supportDocs.push(
+          ...queryResults[2].flatMap((r) => (r.document ? [r.document] : [])),
+        );
+      }
+    } else if (uid && queryResults[0]) {
+      supportDocs.push(
+        ...queryResults[0].flatMap((r) => (r.document ? [r.document] : [])),
+      );
+    }
 
     const emails: string[] = [];
     const names: Record<string, string> = {};
-    const uids = new Set<string>();
+    const seenEmails = new Set<string>();
+    const profileUids = new Set<string>();
 
-    for (const doc of docs) {
-      const fields = doc.fields || {};
-      const legacyEmail = fields.supporterEmail?.stringValue;
-      if (legacyEmail) {
-        if (!emails.includes(legacyEmail)) emails.push(legacyEmail);
-        const rawName = fields.supporterName?.stringValue;
-        names[legacyEmail] = rawName || legacyEmail.split("@")[0] || "there";
-        continue;
+    const recordRecipient = (rawEmail: unknown, rawName: unknown) => {
+      const email = normalizeEmailCandidate(rawEmail);
+      if (!email) return;
+      const lower = email.toLowerCase();
+      const displayName =
+        (typeof rawName === "string" && rawName.trim()) || email.split("@")[0] || "there";
+      if (!seenEmails.has(lower)) {
+        seenEmails.add(lower);
+        emails.push(email);
+        names[email] = displayName;
+      } else if (names[email] === email.split("@")[0] && displayName) {
+        names[email] = displayName;
       }
-      const uid = fields.supporterId?.stringValue;
-      if (uid && uid !== "anonymous") uids.add(uid);
+    };
+
+    for (const doc of supportDocs) {
+      const fields = doc.fields || {};
+      const directEmail =
+        fields.supporterEmail?.stringValue ||
+        fields.buyerEmail?.stringValue ||
+        fields.email?.stringValue;
+      const directName = fields.supporterName?.stringValue || fields.buyerName?.stringValue;
+      if (directEmail) {
+        recordRecipient(directEmail, directName);
+      }
+      const supporterUid = fields.supporterId?.stringValue;
+      if (supporterUid && supporterUid !== "anonymous") {
+        profileUids.add(supporterUid);
+      }
     }
 
-    // supportedCreators stores the supporter's auth UID, so resolve each
-    // supporter's email + display name from their profile document.
-    for (const uid of uids) {
-      const profile = await firestoreFetch(env, `profiles/${uid}`);
-      if (!profile?.fields) continue;
-      const fields = profile.fields as Record<string, { stringValue?: string }>;
-      const email = fields.email?.stringValue;
-      if (email) {
-        if (!emails.includes(email)) emails.push(email);
-        const rawName = fields.displayName?.stringValue;
-        names[email] = rawName || email.split("@")[0] || "there";
+    for (const doc of subscriptionDocs) {
+      const fields = doc.fields || {};
+      const status = (fields.status?.stringValue || "").trim().toLowerCase();
+      if (status && SKIPPED_SUB_STATUSES.has(status)) {
+        continue;
+      }
+      const subEmail = fields.userEmail?.stringValue || fields.email?.stringValue;
+      const subName = fields.userName?.stringValue;
+      if (subEmail) {
+        recordRecipient(subEmail, subName);
+      }
+      const userUid = fields.userId?.stringValue;
+      if (userUid && userUid !== "anonymous") {
+        profileUids.add(userUid);
+      }
+    }
+
+    if (profileUids.size > 0) {
+      const resolvedProfiles = await Promise.all(
+        Array.from(profileUids).map((profileUid) => fetchProfileContact(profileUid, env)),
+      );
+      for (const profile of resolvedProfiles) {
+        if (profile.email) {
+          recordRecipient(profile.email, profile.displayName);
+        }
       }
     }
 
     console.log("[comms] fetchSupporters resolved", {
-      creatorId,
+      creatorId: handle || uid,
       emailCount: emails.length,
-      uidCount: uids.size,
+      uidCount: profileUids.size,
+      subDocsCount: subscriptionDocs.length,
       emails: emails.slice(0, 20),
     });
 

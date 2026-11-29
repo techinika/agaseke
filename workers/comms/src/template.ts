@@ -1,4 +1,5 @@
 import type { EmailTemplateData } from "./types";
+import { escapeHtml, sanitizeEmailUrl } from "./services/sanitize";
 
 export function renderEmailHtml(data: EmailTemplateData, appUrl: string, assetsUrl: string): string {
   const {
@@ -10,7 +11,56 @@ export function renderEmailHtml(data: EmailTemplateData, appUrl: string, assetsU
     ctaUrl,
     footerNote,
     extraContent = "",
+    whiteLabel = false,
+    brandName,
+    brandLogoUrl,
   } = data;
+
+  const safeBrandTitle = escapeHtml((brandName || headerTitle || "Creator").trim());
+  const safeLogoUrl = sanitizeEmailUrl(brandLogoUrl);
+
+  const headerHtml = whiteLabel
+    ? `<td style="background: ${headerColor}; padding: 28px 24px; text-align: center;">
+        ${
+          safeLogoUrl
+            ? `<img src="${escapeHtml(safeLogoUrl)}" alt="${safeBrandTitle}" width="56" height="56"
+                   style="display:block;width:56px;height:56px;border-radius:9999px;object-fit:cover;margin:0 auto 12px;border:2px solid rgba(255,255,255,0.45);background:#ffffff;" />`
+            : ""
+        }
+        <h1 style="margin: 0; color: #ffffff; font-size: 22px; font-weight: 700;">
+          ${safeBrandTitle}
+        </h1>
+      </td>`
+    : `<td style="background: ${headerColor}; padding: 32px 24px; text-align: center;">
+        <h1 style="margin: 0; color: #ffffff; font-size: 22px; font-weight: 700;">
+          ${headerTitle}
+        </h1>
+      </td>`;
+
+  const footerHtml = whiteLabel
+    ? `<td style="padding: 24px; border-top: 1px solid #eee; text-align: center;">
+        ${
+          footerNote
+            ? `<p style="margin: 0 0 8px; color: #666; font-size: 12px; line-height: 1.5;">
+                ${footerNote}
+              </p>`
+            : ""
+        }
+        <p style="margin: 0; color: #999; font-size: 11px; letter-spacing: 0.01em;">
+          Sent via Agaseke
+        </p>
+      </td>`
+    : `<td style="padding: 24px; border-top: 1px solid #eee; text-align: center;">
+        <p style="margin: 0 0 8px; color: #888; font-size: 12px; line-height: 1.5;">
+          ${footerNote || "Sent via Agaseke"}
+        </p>
+        <p style="margin: 0; color: #aaa; font-size: 11px;">
+          &copy; ${new Date().getFullYear()} Agaseke. All rights reserved.
+        </p>
+        <p style="margin: 4px 0 0; color: #aaa; font-size: 11px;">
+          ${appUrl}
+        </p>
+      </td>`;
 
   const ctaBlock = ctaText && ctaUrl
     ? `<tr>
@@ -37,17 +87,17 @@ export function renderEmailHtml(data: EmailTemplateData, appUrl: string, assetsU
       <td align="center">
         <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="background: #ffffff; border-radius: 12px; overflow: hidden;">
           <tr>
-            <td style="background: ${headerColor}; padding: 32px 24px; text-align: center;">
-              <h1 style="margin: 0; color: #ffffff; font-size: 22px; font-weight: 700;">
-                ${headerTitle}
-              </h1>
-            </td>
+            ${headerHtml}
           </tr>
           <tr>
             <td style="padding: 32px 24px 8px;">
-              <h2 style="margin: 0 0 16px; color: #1a1a1a; font-size: 20px; font-weight: 600;">
-                ${title}
-              </h2>
+              ${
+                title
+                  ? `<h2 style="margin: 0 0 16px; color: #1a1a1a; font-size: 20px; font-weight: 600;">
+                      ${title}
+                    </h2>`
+                  : ""
+              }
               <div style="color: #555; font-size: 15px; line-height: 1.6;">
                 ${body}
               </div>
@@ -56,17 +106,7 @@ export function renderEmailHtml(data: EmailTemplateData, appUrl: string, assetsU
           ${ctaBlock}
           ${extraContent ? `<tr><td style="padding: 0 24px 24px;">${extraContent}</td></tr>` : ""}
           <tr>
-            <td style="padding: 24px; border-top: 1px solid #eee; text-align: center;">
-              <p style="margin: 0 0 8px; color: #888; font-size: 12px; line-height: 1.5;">
-                ${footerNote || "Sent via Agaseke"}
-              </p>
-              <p style="margin: 0; color: #aaa; font-size: 11px;">
-                &copy; ${new Date().getFullYear()} Agaseke. All rights reserved.
-              </p>
-              <p style="margin: 4px 0 0; color: #aaa; font-size: 11px;">
-                ${appUrl}
-              </p>
-            </td>
+            ${footerHtml}
           </tr>
         </table>
       </td>
@@ -76,7 +116,11 @@ export function renderEmailHtml(data: EmailTemplateData, appUrl: string, assetsU
 </html>`;
 }
 
-export function renderEmailText(body: string, appUrl: string): string {
+export function renderEmailText(
+  body: string,
+  appUrl: string,
+  options?: { whiteLabel?: boolean },
+): string {
   const stripHtml = (html: string): string => {
     let formatted = html
       .replace(
@@ -96,7 +140,7 @@ export function renderEmailText(body: string, appUrl: string): string {
       .replace(/<hr\s*\/?>/gi, "\n---\n")
       .replace(/<li\b[^>]*>/gi, "• ")
       .replace(/<\/li>/gi, "\n")
-      .replace(/<\/(?:p|div|h1|h2|h3|h4|h5|h6|blockquote|ul|ol)>/gi, "\n\n")
+      .replace(/<\/(?:p|div|h1|h2|h3|h4|h5|h6|blockquote|ul|ol|pre|figcaption)>/gi, "\n\n")
       .replace(/<[^>]*>/g, "");
 
     formatted = formatted
@@ -113,5 +157,6 @@ export function renderEmailText(body: string, appUrl: string): string {
     return formatted;
   };
 
-  return `${stripHtml(body)}\n\n---\n${appUrl}`;
+  const footer = options?.whiteLabel ? `---\nSent via Agaseke` : `---\n${appUrl}`;
+  return `${stripHtml(body)}\n\n${footer}`;
 }

@@ -28,6 +28,7 @@ export interface CreatorHeaderProps {
   isLoggedIn: boolean;
   communityEnabled?: boolean;
   isCommunityMember?: boolean;
+  supporterCount?: number;
   bookingEnabled?: boolean;
   onShare: () => void;
   onSupport: () => void;
@@ -44,6 +45,7 @@ export function CreatorHeader({
   isLoggedIn,
   communityEnabled = false,
   isCommunityMember = false,
+  supporterCount,
   bookingEnabled = false,
   onShare,
   onSupport,
@@ -103,6 +105,16 @@ export function CreatorHeader({
             )}
           </h1>
           <p className="text-label font-semibold text-brand-strong">@{handle}</p>
+          {typeof supporterCount === "number" && (
+            <p className="mt-1.5 flex items-center gap-1.5 text-label font-semibold text-muted-fg tabular-nums">
+              <Users className="size-4 text-brand-strong" aria-hidden="true" />
+              <span>
+                {supporterCount === 1
+                  ? t("creator.supporterSingle", { count: supporterCount.toLocaleString() })
+                  : t("creator.supporterPlural", { count: supporterCount.toLocaleString() })}
+              </span>
+            </p>
+          )}
           <p className="mt-3 max-w-xl text-body text-muted-fg">{bio}</p>
         </div>
 

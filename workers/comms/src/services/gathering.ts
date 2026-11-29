@@ -1,22 +1,48 @@
-import type { EmailService, EmailAddresses, EmailTemplateData, Env } from "../types";
-import { fetchSupporters, fetchCreatorEmail } from "./helpers";
+import type { EmailService, Env } from "../types";
+import { buildCreatorSenderAddress } from "../ses";
+import { fetchSupporters, fetchCreatorEmail, fetchCreatorBranding } from "./helpers";
+import { escapeHtml } from "./sanitize";
 
 export const gatheringCreated: EmailService = {
   purpose: "gathering_created",
-  async resolveRecipients(data) {
-    const { emails, names } = await fetchSupporters(data.creatorId as string, data.env as Env);
+  async resolveRecipients(data, env) {
+    const { emails, names } = await fetchSupporters(
+      data.creatorId as string,
+      env || (data.env as Env),
+      { creatorHandle: data.creatorHandle as string | undefined },
+    );
     return {
       to: emails,
       recipientMeta: Object.fromEntries(emails.map((e) => [e, { name: names[e] }])),
     };
   },
+  async resolveSender(data, env) {
+    const handle = String(data.creatorHandle || "").trim();
+    if (!handle) return undefined;
+    const branding = await fetchCreatorBranding(handle, env, data);
+    return buildCreatorSenderAddress({
+      displayName: branding.brandName,
+      handle,
+      domain: "comms.agaseke.me",
+    });
+  },
   buildSubject(data) {
     return `New gathering: ${data.gatheringTitle as string} by ${data.creatorName as string}`;
   },
-  async buildTemplateData(data) {
+  async buildTemplateData(data, env) {
+    const handle = String(data.creatorHandle || "").trim();
+    const branding = handle ? await fetchCreatorBranding(handle, env, data) : null;
     return {
       headerColor: "#ea580c",
-      headerTitle: "New Event",
+      headerTitle: branding ? escapeHtml(branding.brandName) : "New Event",
+      ...(branding
+        ? {
+            whiteLabel: true,
+            brandName: branding.brandName,
+            brandLogoUrl: branding.brandLogoUrl,
+            footerNote: `From ${escapeHtml(branding.brandName)}`,
+          }
+        : {}),
       title: `${data.creatorName as string} created a new gathering!`,
       body: `<table style="width:100%;border-collapse:collapse;margin:8px 0;">
                <tr><td style="padding:6px 0;color:#888;vertical-align:top;">Event</td><td style="padding:6px 0;font-weight:600;">${data.gatheringTitle as string}</td></tr>
@@ -62,13 +88,33 @@ export const gatheringCheckin: EmailService = {
   async resolveRecipients(data) {
     return { to: data.supporterEmail as string };
   },
+  async resolveSender(data, env) {
+    const handle = String(data.creatorHandle || "").trim();
+    if (!handle) return undefined;
+    const branding = await fetchCreatorBranding(handle, env, data);
+    return buildCreatorSenderAddress({
+      displayName: branding.brandName,
+      handle,
+      domain: "comms.agaseke.me",
+    });
+  },
   buildSubject(data) {
     return `Checked In: ${data.eventTitle as string}`;
   },
-  async buildTemplateData(data) {
+  async buildTemplateData(data, env) {
+    const handle = String(data.creatorHandle || "").trim();
+    const branding = handle ? await fetchCreatorBranding(handle, env, data) : null;
     return {
       headerColor: "#059669",
-      headerTitle: "Checked In",
+      headerTitle: branding ? escapeHtml(branding.brandName) : "Checked In",
+      ...(branding
+        ? {
+            whiteLabel: true,
+            brandName: branding.brandName,
+            brandLogoUrl: branding.brandLogoUrl,
+            footerNote: `From ${escapeHtml(branding.brandName)}`,
+          }
+        : {}),
       title: `You're checked in to ${data.eventTitle as string}!`,
       body: `<p>You've been checked in by ${data.creatorName as string}.</p>
              <table style="width:100%;border-collapse:collapse;margin:8px 0;">
@@ -87,13 +133,33 @@ export const gatheringDeclined: EmailService = {
   async resolveRecipients(data) {
     return { to: data.supporterEmail as string };
   },
+  async resolveSender(data, env) {
+    const handle = String(data.creatorHandle || "").trim();
+    if (!handle) return undefined;
+    const branding = await fetchCreatorBranding(handle, env, data);
+    return buildCreatorSenderAddress({
+      displayName: branding.brandName,
+      handle,
+      domain: "comms.agaseke.me",
+    });
+  },
   buildSubject(data) {
     return `Check-in Update for ${data.eventTitle as string}`;
   },
-  async buildTemplateData(data) {
+  async buildTemplateData(data, env) {
+    const handle = String(data.creatorHandle || "").trim();
+    const branding = handle ? await fetchCreatorBranding(handle, env, data) : null;
     return {
       headerColor: "#dc2626",
-      headerTitle: "Check-in Declined",
+      headerTitle: branding ? escapeHtml(branding.brandName) : "Check-in Declined",
+      ...(branding
+        ? {
+            whiteLabel: true,
+            brandName: branding.brandName,
+            brandLogoUrl: branding.brandLogoUrl,
+            footerNote: `From ${escapeHtml(branding.brandName)}`,
+          }
+        : {}),
       title: `Check-in declined for ${data.eventTitle as string}`,
       body: `<p>Your check-in for <strong>${data.eventTitle as string}</strong> was declined.</p>
              ${data.note ? `<p><strong>Reason:</strong><br>${data.note as string}</p>` : ""}
@@ -107,13 +173,33 @@ export const gatheringUndo: EmailService = {
   async resolveRecipients(data) {
     return { to: data.supporterEmail as string };
   },
+  async resolveSender(data, env) {
+    const handle = String(data.creatorHandle || "").trim();
+    if (!handle) return undefined;
+    const branding = await fetchCreatorBranding(handle, env, data);
+    return buildCreatorSenderAddress({
+      displayName: branding.brandName,
+      handle,
+      domain: "comms.agaseke.me",
+    });
+  },
   buildSubject(data) {
     return `Check-in Status Updated: ${data.eventTitle as string}`;
   },
-  async buildTemplateData(data) {
+  async buildTemplateData(data, env) {
+    const handle = String(data.creatorHandle || "").trim();
+    const branding = handle ? await fetchCreatorBranding(handle, env, data) : null;
     return {
       headerColor: "#6b7280",
-      headerTitle: "Check-in Reverted",
+      headerTitle: branding ? escapeHtml(branding.brandName) : "Check-in Reverted",
+      ...(branding
+        ? {
+            whiteLabel: true,
+            brandName: branding.brandName,
+            brandLogoUrl: branding.brandLogoUrl,
+            footerNote: `From ${escapeHtml(branding.brandName)}`,
+          }
+        : {}),
       title: `Check-in status updated for ${data.eventTitle as string}`,
       body: `<p>Your check-in for <strong>${data.eventTitle as string}</strong> has been reverted.</p>
              <p>Your status is now <strong>Pending</strong>.</p>`,

@@ -208,6 +208,12 @@ export async function handleSupportCallback(
 
   if (env.COMMS_WORKER_URL && env.INTERNAL_AUTH_SECRET) {
     try {
+      const creatorDoc = txData.creatorId
+        ? await firestoreGet(env, `creators/${String(txData.creatorId)}`).catch(() => null)
+        : null;
+      const creatorFields = (creatorDoc?.fields as Record<string, unknown> | undefined) || undefined;
+      const parsedCreator = creatorFields ? extractFirestoreDocument(creatorFields) : null;
+
       let creatorEmail =
         typeof txData.creatorEmail === "string" && txData.creatorEmail.trim()
           ? txData.creatorEmail.trim()
@@ -220,13 +226,8 @@ export async function handleSupportCallback(
           creatorEmail = parsedProfile.email.trim();
         }
       }
-      if (!creatorEmail && txData.creatorId) {
-        const creatorDoc = await firestoreGet(env, `creators/${String(txData.creatorId)}`);
-        const creatorFields = (creatorDoc?.fields as Record<string, unknown> | undefined) || undefined;
-        const parsedCreator = creatorFields ? extractFirestoreDocument(creatorFields) : null;
-        if (typeof parsedCreator?.email === "string" && parsedCreator.email.trim()) {
-          creatorEmail = parsedCreator.email.trim();
-        }
+      if (!creatorEmail && typeof parsedCreator?.email === "string" && parsedCreator.email.trim()) {
+        creatorEmail = parsedCreator.email.trim();
       }
 
       if (creatorEmail) {
@@ -261,6 +262,89 @@ export async function handleSupportCallback(
           txRef: paymentRef,
           creatorId: txData.creatorId,
         });
+      }
+
+      const thankYouEnabled = parsedCreator?.supportThankYouEnabled !== false;
+      if (isSignedInSupporter && !isAnonymous && thankYouEnabled && txData.creatorId) {
+        let supporterEmail =
+          typeof txData.buyerEmail === "string" && txData.buyerEmail.trim()
+            ? txData.buyerEmail.trim()
+            : typeof txData.email === "string" && txData.email.trim()
+              ? txData.email.trim()
+              : "";
+        let supporterDisplayName = rawSupporterName;
+
+        if ((!supporterEmail || !supporterDisplayName) && supporterId) {
+          const supporterProfileDoc = await firestoreGet(env, `profiles/${supporterId}`).catch(
+            () => null,
+          );
+          const supporterProfileFields =
+            (supporterProfileDoc?.fields as Record<string, unknown> | undefined) || undefined;
+          const parsedSupporterProfile = supporterProfileFields
+            ? extractFirestoreDocument(supporterProfileFields)
+            : null;
+          if (
+            !supporterEmail &&
+            typeof parsedSupporterProfile?.email === "string" &&
+            parsedSupporterProfile.email.trim()
+          ) {
+            supporterEmail = parsedSupporterProfile.email.trim();
+          }
+          if (
+            !supporterDisplayName &&
+            typeof parsedSupporterProfile?.displayName === "string" &&
+            parsedSupporterProfile.displayName.trim()
+          ) {
+            supporterDisplayName = parsedSupporterProfile.displayName.trim();
+          }
+        }
+
+        if (supporterEmail) {
+          const creatorDisplayName =
+            (typeof parsedCreator?.emailBrandName === "string" && parsedCreator.emailBrandName.trim()) ||
+            (typeof parsedCreator?.name === "string" && parsedCreator.name.trim()) ||
+            (typeof txData.creatorName === "string" && txData.creatorName.trim()) ||
+            String(txData.creatorId);
+          const creatorLogoUrl =
+            (typeof parsedCreator?.emailBrandLogo === "string" && parsedCreator.emailBrandLogo.trim()) ||
+            (typeof parsedCreator?.profilePicture === "string" && parsedCreator.profilePicture.trim()) ||
+            "";
+          const customThankYouMessage =
+            typeof parsedCreator?.supportThankYouMessage === "string"
+              ? parsedCreator.supportThankYouMessage.trim()
+              : "";
+
+          const thankYouRes = await fetch(`${env.COMMS_WORKER_URL}/api/emails/send`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Internal-Auth": env.INTERNAL_AUTH_SECRET,
+            },
+            body: JSON.stringify({
+              purpose: "support_thank_you",
+              data: {
+                creatorId: String(txData.creatorId),
+                creatorHandle: String(txData.creatorId),
+                creatorName: String(parsedCreator?.name || txData.creatorName || txData.creatorId),
+                emailBrandName: creatorDisplayName,
+                creatorLogoUrl,
+                supporterId,
+                supporterEmail,
+                supporterName: supporterDisplayName || "there",
+                customMessage: customThankYouMessage,
+                amount: `${creditedTotal.toLocaleString()} ${currency}`,
+              },
+            }),
+          });
+          if (!thankYouRes.ok) {
+            const text = await thankYouRes.text().catch(() => "");
+            await logActivity(env, "warn", "support", `Supporter thank-you email returned ${thankYouRes.status}`, {
+              txRef: paymentRef,
+              status: thankYouRes.status,
+              detail: text.slice(0, 300),
+            });
+          }
+        }
       }
     } catch (emailErr) {
       await logActivity(env, "warn", "support", `Failed to send support email for ref=${paymentRef}`, {

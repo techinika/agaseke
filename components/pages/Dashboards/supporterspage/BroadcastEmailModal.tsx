@@ -71,6 +71,15 @@ export default function BroadcastEmailModal({
       }
     >
       <div className="space-y-5">
+        {creatorHandle && (
+          <p className="rounded-control border border-line bg-surface-sunken px-3.5 py-2.5 text-caption text-muted-fg">
+            Sending as{" "}
+            <span className="font-semibold text-fg">
+              {creatorName || creatorHandle} &lt;{creatorHandle}@comms.agaseke.me&gt;
+            </span>{" "}
+            with a &ldquo;Sent via Agaseke&rdquo; footer.
+          </p>
+        )}
         <Input
           label="Subject *"
           value={emailForm.subject}

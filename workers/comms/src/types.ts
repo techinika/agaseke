@@ -17,6 +17,7 @@ export type EmailPurpose =
   | "store_order"
   | "store_status"
   | "support_received"
+  | "support_thank_you"
   | "payout_processed"
   | "content_new"
   | "content_comment"
@@ -83,11 +84,18 @@ export interface EmailTemplateData {
   footerNote?: string;
   extraStyles?: string;
   extraContent?: string;
+  whiteLabel?: boolean;
+  brandName?: string;
+  brandLogoUrl?: string;
 }
 
 export interface EmailService {
   purpose: EmailPurpose;
   resolveRecipients(data: Record<string, unknown>, env: Env): Promise<EmailAddresses>;
+  resolveSender?(
+    data: Record<string, unknown>,
+    env: Env,
+  ): Promise<string | undefined> | string | undefined;
   buildTemplateData(data: Record<string, unknown>, env: Env): Promise<EmailTemplateData>;
   buildSubject(data: Record<string, unknown>): string;
 }

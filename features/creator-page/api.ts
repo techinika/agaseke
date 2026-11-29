@@ -14,6 +14,7 @@ import type {
   CreatorPagePost,
   CreatorPageProfile,
 } from "./types";
+import { countUniqueSupporters } from "./supporterCount";
 
 function requireDb() {
   if (!db) throw new Error("Firebase is not configured");
@@ -140,6 +141,53 @@ export async function fetchActiveCommunityTierIds(
     if (tierId) tierIds.add(tierId);
   }
   return Array.from(tierIds);
+}
+
+export async function fetchUniqueSupporterCount(
+  creatorHandle: string,
+  supporterUids?: Record<string, unknown> | null,
+): Promise<number> {
+  if (!creatorHandle) {
+    return countUniqueSupporters({ supporterUids });
+  }
+  try {
+    const database = requireDb();
+    const [supportsResult, subsResult] = await Promise.allSettled([
+      getDocs(
+        query(
+          collection(database, "supportedCreators"),
+          where("creatorId", "==", creatorHandle),
+        ),
+      ),
+      getDocs(
+        query(
+          collection(database, "communitySubscriptions"),
+          where("creatorHandle", "==", creatorHandle),
+        ),
+      ),
+    ]);
+    const supportedRows =
+      supportsResult.status === "fulfilled"
+        ? supportsResult.value.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Record<string, unknown>),
+          }))
+        : [];
+    const communitySubscriptions =
+      subsResult.status === "fulfilled"
+        ? subsResult.value.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Record<string, unknown>),
+          }))
+        : [];
+    return countUniqueSupporters({
+      supporterUids,
+      supportedRows,
+      communitySubscriptions,
+    });
+  } catch {
+    return countUniqueSupporters({ supporterUids });
+  }
 }
 
 export async function countCreatorView(username: string): Promise<void> {

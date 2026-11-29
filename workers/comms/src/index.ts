@@ -87,6 +87,7 @@ async function sendSesBatch(
       try {
         const messageId = await sendSesEmail(env, {
           to: [item.email],
+          from,
           subject: item.subject,
           html: item.html,
           text: item.text,
@@ -159,14 +160,19 @@ async function sendEmailBatch(
   uid = "",
 ): Promise<{ lastId?: string; count: number }> {
   const appUrl = env.APP_URL || "https://agaseke.me";
-  const from = `${env.FROM_NAME} <${env.FROM_EMAIL}>`;
+  const resolvedSender = service.resolveSender
+    ? await service.resolveSender(enrichedData, env)
+    : undefined;
+  const from = resolvedSender || `${env.FROM_NAME} <${env.FROM_EMAIL}>`;
 
   const templateData = await service.buildTemplateData(enrichedData, env);
   const subject = service.buildSubject(enrichedData);
   const creatorHandle = ((enrichedData as Record<string, unknown>).creatorHandle as string) || "";
 
   const rawHtml = renderEmailHtml(templateData, appUrl, env.ASSETS_URL || appUrl);
-  const rawText = renderEmailText(templateData.body, appUrl);
+  const rawText = renderEmailText(templateData.body, appUrl, {
+    whiteLabel: templateData.whiteLabel,
+  });
   const rawSubject = subject;
 
   let sentCount = 0;
@@ -234,6 +240,17 @@ async function sendEmail(
 
   const toArr = toArray(addresses.to);
   if (toArr.length === 0) {
+    if (req.purpose === "content_new" || req.purpose === "support_thank_you") {
+      console.info("[comms] Skipping email send with 0 resolved recipients", {
+        purpose: req.purpose,
+      });
+      return {
+        success: true,
+        purpose: req.purpose,
+        recipientCount: 0,
+        queued: false,
+      };
+    }
     console.error("[comms] No recipients resolved", {
       purpose: req.purpose,
       data: req.data,
