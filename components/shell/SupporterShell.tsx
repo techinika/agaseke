@@ -24,6 +24,7 @@ import { DashboardMobileNav } from "@/components/shell/DashboardMobileNav";
 import { Avatar } from "@/components/ui/Avatar";
 import { buttonClasses } from "@/components/ui/Button";
 import { Drawer } from "@/components/ui/Drawer";
+import { GlobalNoticePopup } from "@/components/ui/GlobalNoticePopup";
 import { IconButton } from "@/components/ui/IconButton";
 import { NotificationBellButton } from "@/components/ui/NotificationBellButton";
 import {
@@ -432,6 +433,8 @@ export function SupporterShell({ children }: { children: ReactNode }) {
           userId={user.uid}
         />
       )}
+
+      <GlobalNoticePopup />
     </>
   );
 }

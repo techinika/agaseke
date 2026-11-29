@@ -24,6 +24,12 @@ const STATUS = {
     title: t("verification.status.rejected.title"),
     body: t("verification.status.rejected.body"),
   },
+  revoked: {
+    tone: "danger",
+    icon: AlertTriangle,
+    title: t("verification.status.revoked.title"),
+    body: t("verification.status.revoked.body"),
+  },
 } as const;
 
 export function VerificationStatusBanner({
@@ -52,7 +58,7 @@ export function VerificationStatusBanner({
             <Badge tone={config.tone}>{config.title}</Badge>
           </div>
           <p className="mt-1 text-label text-muted-fg">{config.body}</p>
-          {status === "rejected" && cleanReason && (
+          {(status === "rejected" || status === "revoked") && cleanReason && (
             <p className="mt-2 text-label font-medium text-danger">
               Reason: {cleanReason}
             </p>

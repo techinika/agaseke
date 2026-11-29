@@ -1,4 +1,4 @@
-export type VerificationStatus = "approved" | "pending" | "rejected" | null;
+export type VerificationStatus = "approved" | "pending" | "rejected" | "revoked" | null;
 
 export interface VerificationValues {
   payoutPreference: string;

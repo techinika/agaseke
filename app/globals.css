@@ -478,6 +478,106 @@ h3,
   text-decoration: line-through;
 }
 
+/* ---- Rich Email Composer (TipTap) & Preview ---- */
+.email-editor .tiptap {
+  min-height: 220px;
+  padding: 1rem 1.25rem;
+  outline: none;
+  font-size: 0.9375rem;
+  line-height: 1.65;
+  color: var(--ag-fg);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.email-editor .tiptap:focus {
+  outline: none;
+}
+
+.email-editor .tiptap p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+  color: var(--ag-muted-fg);
+  opacity: 0.65;
+}
+
+.email-editor .tiptap > *:first-child {
+  margin-top: 0;
+}
+
+.email-editor .tiptap > * + * {
+  margin-top: 0.85em;
+}
+
+.email-editor .tiptap h2,
+.email-preview-body h2 {
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--ag-fg);
+}
+
+.email-editor .tiptap h3,
+.email-preview-body h3 {
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ag-fg);
+}
+
+.email-editor .tiptap a,
+.email-preview-body a {
+  color: var(--ag-brand-strong);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.email-editor .tiptap img,
+.email-preview-body img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 1rem auto;
+  border-radius: 0.5rem;
+}
+
+.email-editor .tiptap ul,
+.email-preview-body ul {
+  padding-left: 1.35rem;
+  list-style: disc;
+}
+
+.email-editor .tiptap ol,
+.email-preview-body ol {
+  padding-left: 1.35rem;
+  list-style: decimal;
+}
+
+.email-editor .tiptap li,
+.email-preview-body li {
+  margin-top: 0.25rem;
+}
+
+.email-editor .tiptap blockquote,
+.email-preview-body blockquote {
+  border-left: 4px solid var(--ag-brand-strong);
+  padding: 0.5rem 0.9rem;
+  background: var(--ag-brand-soft);
+  color: var(--ag-muted-fg);
+  font-style: italic;
+  border-radius: 0 0.5rem 0.5rem 0;
+}
+
+.email-editor .tiptap hr,
+.email-preview-body hr {
+  border: none;
+  border-top: 1px solid var(--ag-line);
+  margin: 1.25rem 0;
+}
+
 /* Keep the creator page footer clear of the mobile sticky Support bar. */
 @media (max-width: 767px) {
   body:has(.creator-page-shell) footer {

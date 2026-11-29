@@ -782,6 +782,13 @@ export default function AdminDashboard() {
               <ArrowUpRight className="size-3.5 text-muted-fg" aria-hidden="true" />
             </Link>
             <Link
+              href="/admin/comms?tab=notices"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-control border border-line bg-surface px-3.5 text-label font-semibold text-fg transition-colors hover:bg-surface-raised"
+            >
+              Notices
+              <ArrowUpRight className="size-3.5 text-muted-fg" aria-hidden="true" />
+            </Link>
+            <Link
               href="/admin/config?tab=maintenance"
               className="inline-flex min-h-11 items-center gap-1.5 rounded-control border border-line bg-surface px-3.5 text-label font-semibold text-fg transition-colors hover:bg-surface-raised"
             >

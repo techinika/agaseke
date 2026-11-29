@@ -269,6 +269,18 @@ export function useOnboarding(): OnboardingFlowProps {
         network: formData.momoNetwork,
         country: selectedCountry,
         currency: selectedCurrency,
+        ...(selectedCountry
+          ? {
+              locationUpdatedAt: serverTimestamp(),
+              countryUpdatedAt: serverTimestamp(),
+            }
+          : {}),
+        ...(selectedCurrency
+          ? {
+              currencyUpdatedAt: serverTimestamp(),
+            }
+          : {}),
+        sharePromptPending: true,
         verified: false,
         totalEarnings: 0,
         totalSupporters: 0,

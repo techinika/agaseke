@@ -31,6 +31,8 @@ const SharePageModal = dynamic(() => import("../SharePage"), { ssr: false });
 const NotificationDrawer = dynamic(() => import("@/components/ui/NotificationDrawer"), {
   ssr: false,
 });
+import { FirstCreatorShareModal } from "@/components/parts/creator/FirstCreatorShareModal";
+import { GlobalNoticePopup } from "@/components/ui/GlobalNoticePopup";
 import { AppShell } from "@/components/shell/AppShell";
 import { AgasekeLogo } from "@/components/brand/AgasekeLogo";
 import { Sidebar } from "@/components/shell/Sidebar";
@@ -557,6 +559,12 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
           userId={user.uid}
         />
       )}
+
+      {creator?.sharePromptPending && creator?.handle && (
+        <FirstCreatorShareModal handle={creator.handle} displayName={creator.name} />
+      )}
+
+      <GlobalNoticePopup />
     </>
   );
 }

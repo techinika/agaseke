@@ -172,6 +172,9 @@ describe("verification schema normalization & pending queue filtering", () => {
     expect(
       resolveVerificationBadgeState({ verificationStatus: "rejected" }, null),
     ).toBe("rejected");
+    expect(
+      resolveVerificationBadgeState({ verificationStatus: "revoked" }, null),
+    ).toBe("revoked");
     expect(resolveVerificationBadgeState(null, null)).toBe("unverified");
   });
 });
@@ -313,6 +316,201 @@ describe("admin verification & fx API handlers", () => {
 
     const res = await POST(req);
     expect(res.status).toBe(403);
+    vi.doUnmock("@/lib/authMiddleware");
+  });
+
+  it("requires a reason and revokes creator verification via /api/admin/verification/review", async () => {
+    vi.resetModules();
+    const updates: Array<{ path: string; data: Record<string, unknown> }> = [];
+    const sets: Array<{ path: string; data: Record<string, unknown> }> = [];
+    const creatorRef = { path: "creators/alice" };
+    const approvedReqRef = { path: "verificationRequests/req_approved" };
+
+    const mockBatch = {
+      update: vi.fn((ref: { path: string }, data: Record<string, unknown>) => {
+        updates.push({ path: ref.path, data });
+      }),
+      set: vi.fn((ref: { path: string }, data: Record<string, unknown>) => {
+        sets.push({ path: ref.path, data });
+      }),
+      commit: vi.fn(async () => {}),
+    };
+
+    const mockDb = {
+      batch: () => mockBatch,
+      collection: (name: string) => ({
+        doc: (id?: string) => {
+          const docId = id || `${name}_auto`;
+          return {
+            id: docId,
+            path: `${name}/${docId}`,
+            ref: name === "creators" ? creatorRef : { path: `${name}/${docId}` },
+            get: async () => {
+              if (name === "creators" && id === "alice") {
+                return {
+                  exists: true,
+                  id: "alice",
+                  ref: creatorRef,
+                  data: () => ({
+                    uid: "uid-alice",
+                    name: "Alice",
+                    verified: true,
+                    verificationStatus: "approved",
+                  }),
+                };
+              }
+              if (name === "profiles" && id === "uid-alice") {
+                return {
+                  exists: true,
+                  id: "uid-alice",
+                  data: () => ({ email: "alice@example.com" }),
+                };
+              }
+              return { exists: false };
+            },
+          };
+        },
+        where: () => ({
+          where: () => ({
+            get: async () => ({
+              empty: false,
+              docs: [
+                {
+                  id: "req_approved",
+                  ref: approvedReqRef,
+                  data: () => ({ status: "approved" }),
+                },
+              ],
+            }),
+          }),
+        }),
+      }),
+    };
+
+    vi.doMock("@/db/firebaseAdmin", () => ({
+      admin: { firestore: { FieldValue: { serverTimestamp: () => "TS" } } },
+      adminDb: mockDb,
+      adminAuth: { getUser: vi.fn() },
+    }));
+    vi.doMock("@/lib/authMiddleware", () => ({
+      requireAdmin: vi.fn(async () => ({
+        uid: "admin-1",
+        email: "admin@agaseke.me",
+        isAdmin: true,
+      })),
+    }));
+
+    const { POST } = await import("@/app/api/admin/verification/review/route");
+
+    const missingReasonReq = new NextRequest(
+      "http://localhost/api/admin/verification/review",
+      {
+        method: "POST",
+        body: JSON.stringify({ handle: "alice", action: "revoke", reason: "no" }),
+      },
+    );
+    const missingReasonRes = await POST(missingReasonReq);
+    expect(missingReasonRes.status).toBe(400);
+
+    const validRevokeReq = new NextRequest(
+      "http://localhost/api/admin/verification/review",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          handle: "alice",
+          action: "revoke",
+          reason: "Payout account mismatch detected during audit",
+        }),
+      },
+    );
+    const revokeRes = await POST(validRevokeReq);
+    const revokeJson = (await revokeRes.json()) as Record<string, unknown>;
+
+    expect(revokeRes.status).toBe(200);
+    expect(revokeJson.verified).toBe(false);
+    expect(revokeJson.verificationStatus).toBe("revoked");
+    expect(
+      updates.some(
+        (u) =>
+          u.path === "creators/alice" &&
+          u.data.verified === false &&
+          u.data.verificationStatus === "revoked" &&
+          u.data.verificationRevokedReason ===
+            "Payout account mismatch detected during audit",
+      ),
+    ).toBe(true);
+    expect(
+      updates.some(
+        (u) =>
+          u.path === "verificationRequests/req_approved" &&
+          u.data.status === "revoked",
+      ),
+    ).toBe(true);
+    expect(
+      sets.some((s) => s.data.type === "verification_revoked"),
+    ).toBe(true);
+
+    vi.doUnmock("@/db/firebaseAdmin");
+    vi.doUnmock("@/lib/authMiddleware");
+  });
+
+  it("returns platform-wide user summary counts via /api/admin/users/summary", async () => {
+    vi.resetModules();
+
+    const makeCount = (n: number) => ({
+      count: () => ({ get: async () => ({ data: () => ({ count: n }) }) }),
+    });
+
+    const mockDb = {
+      collection: (name: string) => ({
+        count: () => ({
+          get: async () => ({
+            data: () => ({ count: name === "profiles" ? 42 : 0 }),
+          }),
+        }),
+        where: (_field: string, _op: string, val: unknown) => {
+          if (name === "profiles" && val === "creator") return makeCount(15);
+          if (name === "profiles" && val === "supporter") return makeCount(27);
+          if (name === "profiles" && val === true && _field === "isAdmin")
+            return makeCount(2);
+          if (name === "profiles" && val === true && _field === "onboarded")
+            return makeCount(14);
+          if (name === "creators" && val === true) return makeCount(9);
+          if (name === "verificationRequests" && val === "pending")
+            return makeCount(4);
+          return makeCount(0);
+        },
+      }),
+    };
+
+    vi.doMock("@/db/firebaseAdmin", () => ({
+      adminDb: mockDb,
+    }));
+    vi.doMock("@/lib/authMiddleware", () => ({
+      requireAdmin: vi.fn(async () => ({
+        uid: "admin-1",
+        email: "admin@agaseke.me",
+        isAdmin: true,
+      })),
+    }));
+
+    const { GET } = await import("@/app/api/admin/users/summary/route");
+    const req = new NextRequest("http://localhost/api/admin/users/summary");
+    const res = await GET(req);
+    const json = (await res.json()) as Record<string, number>;
+
+    expect(res.status).toBe(200);
+    expect(json).toEqual({
+      totalUsers: 42,
+      creators: 15,
+      supporters: 27,
+      admins: 2,
+      onboardedUsers: 14,
+      verifiedCreators: 9,
+      pendingVerifications: 4,
+    });
+
+    vi.doUnmock("@/db/firebaseAdmin");
     vi.doUnmock("@/lib/authMiddleware");
   });
 });

@@ -24,7 +24,16 @@ import {
 import { useAuth } from "@/auth/AuthContext";
 import { toast } from "sonner";
 import { Profile } from "@/types/profile";
-import { BroadcastEmailModal } from "./supporterspage/index";
+import {
+  BroadcastEmailModal,
+  type SupporterBroadcastForm,
+} from "./supporterspage/index";
+import {
+  hasMeaningfulEmailContent,
+  htmlToPlainText,
+  sanitizeEmailHtml,
+  sanitizeEmailUrl,
+} from "@/lib/emailSanitizer";
 import { getCurrencySymbol } from "@/types/currency";
 import {
   getCurrencyDefinition,
@@ -83,9 +92,12 @@ export default function SupportersPage() {
   const [showEmailModal, setShowEmailModal] = useState(false);
   const [sendingEmail, setSendingEmail] = useState(false);
   const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
-  const [emailForm, setEmailForm] = useState({
+  const [emailForm, setEmailForm] = useState<SupporterBroadcastForm>({
     subject: "",
+    htmlMessage: "",
     message: "",
+    ctaText: "",
+    ctaUrl: "",
   });
 
   const handleTabChange = (nextTab: string) => {
@@ -251,8 +263,23 @@ export default function SupportersPage() {
   ).length;
 
   const handleBroadcastEmail = async () => {
-    if (!emailForm.subject.trim() || !emailForm.message.trim()) {
+    const hasContent =
+      hasMeaningfulEmailContent(emailForm.htmlMessage) ||
+      emailForm.message.trim().length > 0;
+    if (!emailForm.subject.trim() || !hasContent) {
       toast.error("Please fill in subject and message");
+      return;
+    }
+
+    const ctaText = (emailForm.ctaText || "").trim();
+    const rawCtaUrl = (emailForm.ctaUrl || "").trim();
+    if ((ctaText && !rawCtaUrl) || (!ctaText && rawCtaUrl)) {
+      toast.error("Provide both a button label and link, or leave both blank");
+      return;
+    }
+    const safeCtaUrl = rawCtaUrl ? sanitizeEmailUrl(rawCtaUrl) : "";
+    if (rawCtaUrl && !safeCtaUrl) {
+      toast.error("Button link must start with https:// or http://");
       return;
     }
 
@@ -269,19 +296,36 @@ export default function SupportersPage() {
       return;
     }
 
+    const cleanHtml = emailForm.htmlMessage.trim()
+      ? sanitizeEmailHtml(emailForm.htmlMessage)
+      : "";
+    const plainText = cleanHtml
+      ? htmlToPlainText(cleanHtml)
+      : emailForm.message.trim();
+
     setSendingEmail(true);
     try {
       const data = await sendCommsEmail("broadcast", {
         recipients,
-        subject: emailForm.subject,
-        message: emailForm.message,
+        subject: emailForm.subject.trim(),
+        message: plainText,
+        ...(cleanHtml ? { htmlMessage: cleanHtml } : {}),
+        ...(ctaText && safeCtaUrl ? { ctaText, ctaUrl: safeCtaUrl } : {}),
+        senderName: creator?.name || creator?.handle || "",
+        creatorHandle: creator?.handle || "",
         targetLabel: "supporters",
       });
 
       if (data.success) {
         toast.success(`Email sent to ${data.recipientCount} supporter(s)`);
         setShowEmailModal(false);
-        setEmailForm({ subject: "", message: "" });
+        setEmailForm({
+          subject: "",
+          htmlMessage: "",
+          message: "",
+          ctaText: "",
+          ctaUrl: "",
+        });
       } else {
         toast.error("Failed to send emails");
       }
@@ -634,6 +678,8 @@ export default function SupportersPage() {
           onSend={handleBroadcastEmail}
           sending={sendingEmail}
           recipientCount={emailableCount}
+          creatorName={creator?.name}
+          creatorHandle={creator?.handle}
         />
       )}
     </div>

@@ -33,7 +33,10 @@ export interface Creator {
   events: Array<any>;
   views: number;
   lastPayoutAt?: any;
-  verificationStatus: "pending" | "approved" | "rejected";
+  verificationStatus: "pending" | "approved" | "rejected" | "revoked" | null;
+  verificationRejectionReason?: string;
+  verificationRevokedReason?: string;
+  sharePromptPending?: boolean;
   phoneVerified: boolean;
   foundingMember: boolean;
   profilePicture: string;

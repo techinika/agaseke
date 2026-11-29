@@ -23,6 +23,8 @@ import {
   ChevronRight,
   Download,
   FileSearch,
+  UserCheck,
+  Clock,
 } from "lucide-react";
 import { auth, db } from "@/db/firebase";
 import {
@@ -92,7 +94,35 @@ export default function AdminUsersPage() {
   const lastDocsRef = useRef<(any | null)[]>([null]);
   const [creatorProfile, setCreatorProfile] = useState<any>(null);
   const [creatorLoading, setCreatorLoading] = useState(false);
+  const [summary, setSummary] = useState<{
+    totalUsers: number;
+    creators: number;
+    supporters: number;
+    verifiedCreators: number;
+    pendingVerifications: number;
+    admins: number;
+    onboardedUsers: number;
+  } | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(true);
   const PAGE_SIZE = 25;
+
+  const fetchSummary = useCallback(async () => {
+    setSummaryLoading(true);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) return;
+      const res = await fetch("/api/admin/users/summary", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      setSummary(data);
+    } catch (error) {
+      console.error("Failed to load user summary:", error);
+    } finally {
+      setSummaryLoading(false);
+    }
+  }, []);
 
   const fetchUsers = useCallback(async (pageNum: number) => {
     setLoading(true);
@@ -196,6 +226,12 @@ export default function AdminUsersPage() {
   }, [page, fetchUsers]);
 
   useEffect(() => {
+    queueMicrotask(() => {
+      void fetchSummary();
+    });
+  }, [fetchSummary]);
+
+  useEffect(() => {
     if (!selectedUser) {
       queueMicrotask(() => setCreatorProfile(null));
       return;
@@ -250,7 +286,8 @@ export default function AdminUsersPage() {
         if (
           verificationFilter === "unverified" &&
           vState !== "unverified" &&
-          vState !== "rejected"
+          vState !== "rejected" &&
+          vState !== "revoked"
         ) {
           return false;
         }
@@ -269,15 +306,23 @@ export default function AdminUsersPage() {
   }, [users, typeFilter, verificationFilter, searchTerm, getUserVerificationState]);
 
   const stats = useMemo(() => {
+    if (summary) {
+      return summary;
+    }
     return {
-      total: users.length,
+      totalUsers: users.length,
       creators: users.filter((u) => u.type === "creator").length,
+      supporters: users.filter((u) => u.type === "supporter").length,
       verifiedCreators: users.filter(
         (u) => u.type === "creator" && getUserVerificationState(u) === "verified",
       ).length,
+      pendingVerifications: users.filter(
+        (u) => u.type === "creator" && getUserVerificationState(u) === "pending",
+      ).length,
       admins: users.filter((u) => u.isAdmin === true).length,
+      onboardedUsers: users.filter((u) => u.onboarded === true).length,
     };
-  }, [users, getUserVerificationState]);
+  }, [summary, users, getUserVerificationState]);
 
   const toggleAdmin = async (user: UserProfile) => {
     setMakingAdmin(user.id);
@@ -308,6 +353,7 @@ export default function AdminUsersPage() {
       );
 
       toast.success(newIsAdmin ? "User is now an admin" : "Admin removed");
+      void fetchSummary();
     } catch (error) {
       console.error("Error updating admin:", error);
       toast.error("Failed to update user");
@@ -453,50 +499,72 @@ export default function AdminUsersPage() {
           </button>
         </header>
 
-        {/* Stats Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-          <div className="bg-card rounded-xl border border-border p-4">
-            <div className="flex items-center gap-2">
-              <Users size={16} className="text-muted-foreground" />
-              <p className="text-[10px] font-bold uppercase text-muted-foreground tracking-wider">
+        {/* Platform Summary Cards */}
+        <div className="mb-8 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+          <div className="rounded-xl border border-border bg-card p-4">
+            <div className="flex items-center gap-2 text-muted-foreground">
+              <Users size={16} />
+              <p className="text-[11px] font-bold uppercase tracking-wider">
                 Total Users
               </p>
             </div>
-            <p className="text-2xl font-bold text-foreground mt-1">
-              {stats.total.toLocaleString()}
+            <p className="mt-1.5 text-2xl font-bold tabular-nums text-foreground">
+              {summaryLoading && !summary ? "…" : stats.totalUsers.toLocaleString()}
             </p>
           </div>
-          <div className="bg-orange-50 rounded-xl border border-orange-100 p-4">
-            <div className="flex items-center gap-2">
-              <Shield size={16} className="text-orange-600" />
-              <p className="text-[10px] font-bold uppercase text-orange-600 tracking-wider">
+          <div className="rounded-xl border border-orange-200 bg-orange-50 p-4">
+            <div className="flex items-center gap-2 text-orange-700">
+              <Shield size={16} />
+              <p className="text-[11px] font-bold uppercase tracking-wider">
                 Creators
               </p>
             </div>
-            <p className="text-2xl font-bold text-orange-700 mt-1">
-              {stats.creators.toLocaleString()}
+            <p className="mt-1.5 text-2xl font-bold tabular-nums text-orange-800">
+              {summaryLoading && !summary ? "…" : stats.creators.toLocaleString()}
             </p>
           </div>
-          <div className="bg-blue-50 rounded-xl border border-blue-100 p-4">
-            <div className="flex items-center gap-2">
-              <DollarSign size={16} className="text-blue-600" />
-              <p className="text-[10px] font-bold uppercase text-blue-600 tracking-wider">
-                Verified Creators
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+            <div className="flex items-center gap-2 text-emerald-700">
+              <UserCheck size={16} />
+              <p className="text-[11px] font-bold uppercase tracking-wider">
+                Verified
               </p>
             </div>
-            <p className="text-2xl font-bold text-blue-700 mt-1">
-              {stats.verifiedCreators.toLocaleString()}
+            <p className="mt-1.5 text-2xl font-bold tabular-nums text-emerald-800">
+              {summaryLoading && !summary ? "…" : stats.verifiedCreators.toLocaleString()}
             </p>
           </div>
-          <div className="bg-orange-50 rounded-xl border border-orange-100 p-4">
-            <div className="flex items-center gap-2">
-              <ShieldCheck size={16} className="text-orange-600" />
-              <p className="text-[10px] font-bold uppercase text-orange-600 tracking-wider">
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+            <div className="flex items-center gap-2 text-amber-700">
+              <Clock size={16} />
+              <p className="text-[11px] font-bold uppercase tracking-wider">
+                Pending KYC
+              </p>
+            </div>
+            <p className="mt-1.5 text-2xl font-bold tabular-nums text-amber-800">
+              {summaryLoading && !summary ? "…" : stats.pendingVerifications.toLocaleString()}
+            </p>
+          </div>
+          <div className="rounded-xl border border-blue-200 bg-blue-50 p-4">
+            <div className="flex items-center gap-2 text-blue-700">
+              <DollarSign size={16} />
+              <p className="text-[11px] font-bold uppercase tracking-wider">
+                Supporters
+              </p>
+            </div>
+            <p className="mt-1.5 text-2xl font-bold tabular-nums text-blue-800">
+              {summaryLoading && !summary ? "…" : stats.supporters.toLocaleString()}
+            </p>
+          </div>
+          <div className="rounded-xl border border-border bg-card p-4">
+            <div className="flex items-center gap-2 text-muted-foreground">
+              <ShieldCheck size={16} />
+              <p className="text-[11px] font-bold uppercase tracking-wider">
                 Admins
               </p>
             </div>
-            <p className="text-2xl font-bold text-orange-700 mt-1">
-              {stats.admins.toLocaleString()}
+            <p className="mt-1.5 text-2xl font-bold tabular-nums text-foreground">
+              {summaryLoading && !summary ? "…" : stats.admins.toLocaleString()}
             </p>
           </div>
         </div>
@@ -638,6 +706,11 @@ export default function AdminUsersPage() {
                             Pending Review
                           </span>
                         )}
+                        {user.type === "creator" && vState === "revoked" && (
+                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-red-100 text-red-700">
+                            Revoked
+                          </span>
+                        )}
                         {user.type === "creator" && vState === "rejected" && (
                           <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-red-100 text-red-700">
                             Rejected
@@ -705,6 +778,16 @@ export default function AdminUsersPage() {
                                 <FileSearch size={14} />
                               )}
                               Review
+                            </button>
+                          )}
+                          {user.type === "creator" && vState === "verified" && (
+                            <button
+                              onClick={() => void openVerificationReview(user)}
+                              disabled={loadingReviewUid === uid}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold bg-red-50 text-red-700 hover:bg-red-100 rounded-lg transition"
+                              title="Inspect or Revoke Verification"
+                            >
+                              Revoke
                             </button>
                           )}
                           {user.type === "creator" && (
@@ -804,6 +887,11 @@ export default function AdminUsersPage() {
                                 Pending Review
                               </span>
                             )}
+                            {user.type === "creator" && vState === "revoked" && (
+                              <span className="text-[10px] font-bold uppercase px-2 py-1 rounded-full bg-red-100 text-red-700">
+                                Revoked
+                              </span>
+                            )}
                             {user.type === "creator" && vState === "rejected" && (
                               <span className="text-[10px] font-bold uppercase px-2 py-1 rounded-full bg-red-100 text-red-700">
                                 Rejected
@@ -887,6 +975,16 @@ export default function AdminUsersPage() {
                                 Review
                               </button>
                             )}
+                            {user.type === "creator" && vState === "verified" && (
+                              <button
+                                onClick={() => void openVerificationReview(user)}
+                                disabled={loadingReviewUid === uid}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold bg-red-50 text-red-700 hover:bg-red-100 rounded-lg transition"
+                                title="Inspect or Revoke Verification"
+                              >
+                                Revoke
+                              </button>
+                            )}
                             {user.type === "creator" && (
                               <a
                                 href={`/${user.username || user.id}`}
@@ -938,13 +1036,20 @@ export default function AdminUsersPage() {
       <VerificationReviewDialog
         request={reviewingRequest}
         onClose={() => setReviewingRequest(null)}
-        onReviewed={({ uid, verified }) => {
+        onReviewed={({ action, uid, verified, reason }) => {
+          const nextStatus =
+            action === "revoke"
+              ? "revoked"
+              : verified
+                ? "approved"
+                : "rejected";
           setCreatorsByUid((prev) => ({
             ...prev,
             [uid]: {
               ...(prev[uid] || {}),
               verified,
-              verificationStatus: verified ? "approved" : "rejected",
+              verificationStatus: nextStatus,
+              ...(reason ? { verificationRejectionReason: reason } : {}),
             },
           }));
           setPendingByUid((prev) => {
@@ -957,10 +1062,12 @@ export default function AdminUsersPage() {
               ? {
                   ...prev,
                   verified,
-                  verificationStatus: verified ? "approved" : "rejected",
+                  verificationStatus: nextStatus,
+                  ...(reason ? { verificationRejectionReason: reason } : {}),
                 }
               : prev,
           );
+          void fetchSummary();
         }}
       />
 
@@ -1196,11 +1303,11 @@ export default function AdminUsersPage() {
                           className="w-full py-3 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg font-bold text-sm hover:bg-emerald-100 transition flex items-center justify-center gap-2"
                         >
                           <ShieldCheck size={16} />
-                          Verified · View KYC Record
+                          Verified · View KYC or Revoke
                         </button>
                       );
                     }
-                    if (drawerState === "rejected") {
+                    if (drawerState === "rejected" || drawerState === "revoked") {
                       return (
                         <button
                           onClick={() => {
@@ -1212,7 +1319,9 @@ export default function AdminUsersPage() {
                           className="w-full py-3 bg-red-50 text-red-700 border border-red-200 rounded-lg font-bold text-sm hover:bg-red-100 transition flex items-center justify-center gap-2"
                         >
                           <FileSearch size={16} />
-                          Rejected · View Last Submission
+                          {drawerState === "revoked"
+                            ? "Revoked · View KYC Record"
+                            : "Rejected · View Last Submission"}
                         </button>
                       );
                     }

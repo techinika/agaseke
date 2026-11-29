@@ -22,10 +22,34 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Money } from "@/components/ui/Money";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { formatDistanceToNow } from "date-fns";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 
 const LOADING_COUNT = 4;
+
+function formatSupportRelativeTime(value: unknown): string | null {
+  if (!value) return null;
+  let date: Date | null = null;
+  if (value instanceof Date) {
+    date = value;
+  } else if (typeof value === "string" || typeof value === "number") {
+    const parsed = new Date(value);
+    if (!Number.isNaN(parsed.getTime())) date = parsed;
+  } else if (typeof value === "object") {
+    const obj = value as { toDate?: () => Date; seconds?: number; _seconds?: number };
+    if (typeof obj.toDate === "function") {
+      date = obj.toDate();
+    } else {
+      const secs = typeof obj.seconds === "number" ? obj.seconds : obj._seconds;
+      if (typeof secs === "number" && Number.isFinite(secs)) {
+        date = new Date(secs * 1000);
+      }
+    }
+  }
+  if (!date || Number.isNaN(date.getTime())) return null;
+  return formatDistanceToNow(date, { addSuffix: true });
+}
 
 export function CreatorHome() {
   const { creator, stats, supports, loading, error, refetch } = useCreatorHome();
@@ -274,31 +298,35 @@ export function CreatorHome() {
           />
         ) : (
           <div className="space-y-2">
-            {supports.map((support) => (
-              <Card key={support.id} className="p-3 flex items-center gap-3">
-                <Avatar
-                  src={support.anonymous ? null : undefined}
-                  name={support.name}
-                  size="sm"
-                  className="shrink-0"
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="text-body font-semibold text-fg truncate">
-                    {support.name}
-                  </p>
-                  <p className="text-caption text-muted-fg truncate">
-                    {support.anonymous
-                      ? t("creatorHome.anonymousLabel")
-                      : t("creatorHome.supportedYou")}
-                  </p>
-                </div>
-                <Money
-                  value={support.amount}
-                  currency={support.currency}
-                  className="font-bold text-fg"
-                />
-              </Card>
-            ))}
+            {supports.map((support) => {
+              const relativeTime = formatSupportRelativeTime(support.createdAt);
+              return (
+                <Card key={support.id} className="p-3 flex items-center gap-3">
+                  <Avatar
+                    src={support.anonymous ? null : undefined}
+                    name={support.name}
+                    size="sm"
+                    className="shrink-0"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-body font-semibold text-fg truncate">
+                      {support.name}
+                    </p>
+                    <p className="text-caption text-muted-fg truncate">
+                      {support.anonymous
+                        ? t("creatorHome.anonymousLabel")
+                        : t("creatorHome.supportedYou")}
+                      {relativeTime ? ` · ${relativeTime}` : ""}
+                    </p>
+                  </div>
+                  <Money
+                    value={support.amount}
+                    currency={support.currency}
+                    className="font-bold text-fg shrink-0"
+                  />
+                </Card>
+              );
+            })}
           </div>
         )}
       </section>

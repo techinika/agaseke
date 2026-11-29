@@ -2,13 +2,14 @@
 
 import React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Megaphone, MessageSquare, ScrollText } from "lucide-react";
+import { BellRing, Megaphone, MessageSquare, ScrollText } from "lucide-react";
 import { Tabs } from "@/components/ui";
 import AdminComms from "./AdminCommunication";
+import AdminNoticesPage from "./AdminNoticesPage";
 import AdminChangelogPage from "./AdminChangelogPage";
 import AdminFeedbackPage from "./AdminFeedbackPage";
 
-const COMMS_TABS = ["broadcast", "changelog", "feedback"] as const;
+const COMMS_TABS = ["broadcast", "notices", "changelog", "feedback"] as const;
 
 type CommsTabId = (typeof COMMS_TABS)[number];
 
@@ -58,12 +59,14 @@ export default function AdminCommsHub() {
           onChange={handleTabChange}
           items={[
             { id: "broadcast", label: "Broadcast", icon: <Megaphone size={16} /> },
+            { id: "notices", label: "Notices", icon: <BellRing size={16} /> },
             { id: "changelog", label: "Changelog", icon: <ScrollText size={16} /> },
             { id: "feedback", label: "Feedback", icon: <MessageSquare size={16} /> },
           ]}
         />
 
         {activeTab === "broadcast" && <AdminComms embedded />}
+        {activeTab === "notices" && <AdminNoticesPage embedded />}
         {activeTab === "changelog" && <AdminChangelogPage embedded />}
         {activeTab === "feedback" && <AdminFeedbackPage embedded />}
       </div>

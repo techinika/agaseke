@@ -1,1 +1,4 @@
-export { default as BroadcastEmailModal } from "./BroadcastEmailModal";
+export {
+  default as BroadcastEmailModal,
+  type SupporterBroadcastForm,
+} from "./BroadcastEmailModal";

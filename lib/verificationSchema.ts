@@ -1,11 +1,12 @@
 import { isBareMediaKey } from "@/lib/mediaKey";
 
-export type VerificationStatusValue = "pending" | "approved" | "rejected";
+export type VerificationStatusValue = "pending" | "approved" | "rejected" | "revoked";
 
 export type VerificationBadgeState =
   | "verified"
   | "pending"
   | "rejected"
+  | "revoked"
   | "unverified";
 
 export type DocumentKind = "image" | "pdf" | "file" | "none";
@@ -45,7 +46,12 @@ function asString(value: unknown): string {
 
 function normalizeStatus(value: unknown): VerificationStatusValue | null {
   const raw = asString(value).toLowerCase();
-  if (raw === "pending" || raw === "approved" || raw === "rejected") {
+  if (
+    raw === "pending" ||
+    raw === "approved" ||
+    raw === "rejected" ||
+    raw === "revoked"
+  ) {
     return raw;
   }
   return null;
@@ -112,6 +118,7 @@ export function resolveVerificationBadgeState(
   if (creatorStatus === "pending") return "pending";
   const reqStatus = normalizeStatus(latestRequest?.status);
   if (reqStatus === "pending") return "pending";
+  if (creatorStatus === "revoked" || reqStatus === "revoked") return "revoked";
   if (creatorStatus === "rejected" || reqStatus === "rejected") return "rejected";
   return "unverified";
 }
@@ -197,7 +204,11 @@ export function normalizeVerificationRequest(
     status,
     creatorVerified,
     creatorVerificationStatus,
-    rejectionReason: asString(requestData.rejectionReason),
+    rejectionReason:
+      asString(requestData.rejectionReason) ||
+      asString(requestData.revocationReason) ||
+      asString(creatorData?.verificationRevokedReason) ||
+      asString(creatorData?.verificationRejectionReason),
     reviewedBy: asString(requestData.reviewedBy),
     submittedAtIso:
       parseVerificationTimestamp(requestData.submittedAt) ??

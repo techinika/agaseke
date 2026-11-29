@@ -77,8 +77,41 @@ export function renderEmailHtml(data: EmailTemplateData, appUrl: string, assetsU
 }
 
 export function renderEmailText(body: string, appUrl: string): string {
-  const stripHtml = (html: string): string =>
-    html.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
+  const stripHtml = (html: string): string => {
+    let formatted = html
+      .replace(
+        /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
+        (_m, href: string, inner: string) => {
+          const label = inner.replace(/<[^>]*>/g, "").trim();
+          const cleanHref = href.trim();
+          if (!label || label === cleanHref) return cleanHref;
+          return `${label} (${cleanHref})`;
+        },
+      )
+      .replace(/<img\b[^>]*alt=["']([^"']*)["'][^>]*>/gi, (_m, alt: string) =>
+        alt.trim() ? `[Image: ${alt.trim()}] ` : "",
+      )
+      .replace(/<img\b[^>]*>/gi, "")
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<hr\s*\/?>/gi, "\n---\n")
+      .replace(/<li\b[^>]*>/gi, "• ")
+      .replace(/<\/li>/gi, "\n")
+      .replace(/<\/(?:p|div|h1|h2|h3|h4|h5|h6|blockquote|ul|ol)>/gi, "\n\n")
+      .replace(/<[^>]*>/g, "");
+
+    formatted = formatted
+      .replace(/&nbsp;/gi, " ")
+      .replace(/&amp;/gi, "&")
+      .replace(/&lt;/gi, "<")
+      .replace(/&gt;/gi, ">")
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;/gi, "'")
+      .replace(/[ \t]+\n/g, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+
+    return formatted;
+  };
 
   return `${stripHtml(body)}\n\n---\n${appUrl}`;
 }

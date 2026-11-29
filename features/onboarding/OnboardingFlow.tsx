@@ -83,18 +83,34 @@ export function OnboardingFlow({
               />
             )}
           </div>
-          <div className="sticky bottom-0 z-10 flex items-center gap-3 border-t border-line bg-surface px-5 py-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:static sm:px-8 sm:pb-4">
-            {step > 1 && !isReview && (
+          <div
+            className={
+              step > 1
+                ? "sticky bottom-0 z-10 grid grid-cols-2 gap-3 border-t border-line bg-surface px-5 py-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:static sm:px-8 sm:pb-4"
+                : "sticky bottom-0 z-10 flex items-center border-t border-line bg-surface px-5 py-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:static sm:px-8 sm:pb-4"
+            }
+          >
+            {step > 1 && (
               <Button
+                fullWidth
+                size="lg"
                 variant="secondary"
-                leadingIcon={<ChevronLeft className="size-4" aria-hidden="true" />}
+                disabled={loading}
+                className="whitespace-nowrap"
+                leadingIcon={<ChevronLeft className="size-4 shrink-0" aria-hidden="true" />}
                 onClick={onBack}
               >
                 {t("onboarding.back")}
               </Button>
             )}
             {isReview ? (
-              <Button fullWidth size="lg" loading={loading} onClick={onFinish}>
+              <Button
+                fullWidth
+                size="lg"
+                loading={loading}
+                className="whitespace-nowrap"
+                onClick={onFinish}
+              >
                 {t("onboarding.review.cta")}
               </Button>
             ) : (
@@ -102,7 +118,8 @@ export function OnboardingFlow({
                 fullWidth
                 size="lg"
                 disabled={!canContinue}
-                trailingIcon={<ArrowRight className="size-4" aria-hidden="true" />}
+                className="whitespace-nowrap"
+                trailingIcon={<ArrowRight className="size-4 shrink-0" aria-hidden="true" />}
                 onClick={onNext}
               >
                 {t("onboarding.continue")}

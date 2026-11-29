@@ -102,10 +102,15 @@ export function useVerification(): VerificationFlowProps {
     creator?.verified === true
       ? "approved"
       : (creator?.verificationStatus ?? null);
-  const isEditing = editingOverride ?? (!status || status === "rejected");
+  const isEditing =
+    editingOverride ?? (!status || status === "rejected" || status === "revoked");
   const phoneVerified = phoneVerifiedLocally || Boolean(creator?.phoneVerified);
   const phoneNumber = phoneInput ?? creator?.payoutNumber ?? "";
 
+  const creatorRevokedReason =
+    typeof creatorRecord?.verificationRevokedReason === "string"
+      ? creatorRecord.verificationRevokedReason
+      : "";
   const creatorRejectionReason =
     typeof creatorRecord?.verificationRejectionReason === "string"
       ? creatorRecord.verificationRejectionReason
@@ -113,8 +118,15 @@ export function useVerification(): VerificationFlowProps {
   const requestRejectionReason =
     typeof latestRequest?.rejectionReason === "string"
       ? latestRequest.rejectionReason
-      : "";
-  const rejectionReason = creatorRejectionReason || requestRejectionReason || null;
+      : typeof latestRequest?.revocationReason === "string"
+        ? latestRequest.revocationReason
+        : "";
+  const rejectionReason =
+    (status === "revoked" ? creatorRevokedReason : "") ||
+    creatorRejectionReason ||
+    creatorRevokedReason ||
+    requestRejectionReason ||
+    null;
 
   const onValueChange = useCallback((field: keyof VerificationValues, value: string) => {
     userEditedRef.current = true;

@@ -1,5 +1,6 @@
 import { PublicFooter } from "@/components/shell/PublicFooter";
 import { PublicHeader } from "@/components/shell/PublicHeader";
+import { GlobalNoticePopup } from "@/components/ui/GlobalNoticePopup";
 
 export default function RootLayout({
   children,
@@ -13,6 +14,7 @@ export default function RootLayout({
         {children}
       </main>
       <PublicFooter />
+      <GlobalNoticePopup />
     </div>
   );
 }

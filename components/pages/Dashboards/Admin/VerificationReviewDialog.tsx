@@ -36,11 +36,12 @@ interface VerificationReviewDialogProps {
   request: NormalizedVerificationRequest | null;
   onClose: () => void;
   onReviewed?: (result: {
-    action: "approve" | "reject";
+    action: "approve" | "reject" | "revoke";
     requestId: string | null;
     uid: string;
     handle: string;
     verified: boolean;
+    reason?: string;
   }) => void;
 }
 
@@ -68,9 +69,10 @@ export function VerificationReviewDialog({
 }: VerificationReviewDialogProps) {
   const [docState, setDocState] = useState<ResolvedDocumentState>(INITIAL_DOC_STATE);
   const [rejectionReason, setRejectionReason] = useState("");
-  const [processingAction, setProcessingAction] = useState<"approve" | "reject" | null>(
-    null,
-  );
+  const [revocationReason, setRevocationReason] = useState("");
+  const [processingAction, setProcessingAction] = useState<
+    "approve" | "reject" | "revoke" | null
+  >(null);
   const [imageFailed, setImageFailed] = useState(false);
 
   const loadDocument = useCallback(async (target: NormalizedVerificationRequest) => {
@@ -135,6 +137,7 @@ export function VerificationReviewDialog({
       queueMicrotask(() => {
         setDocState(INITIAL_DOC_STATE);
         setRejectionReason("");
+        setRevocationReason("");
         setImageFailed(false);
       });
       return;
@@ -142,12 +145,26 @@ export function VerificationReviewDialog({
 
     queueMicrotask(() => {
       setRejectionReason(request.rejectionReason || "");
+      setRevocationReason("");
       void loadDocument(request);
     });
   }, [request, loadDocument]);
 
-  const handleDecision = async (action: "approve" | "reject") => {
+  const handleDecision = async (action: "approve" | "reject" | "revoke") => {
     if (!request) return;
+
+    const cleanReason =
+      action === "reject"
+        ? rejectionReason.trim()
+        : action === "revoke"
+          ? revocationReason.trim()
+          : "";
+
+    if (action === "revoke" && cleanReason.length < 3) {
+      toast.error("Please enter a reason (at least 3 characters) to revoke verification.");
+      return;
+    }
+
     setProcessingAction(action);
 
     try {
@@ -155,8 +172,6 @@ export function VerificationReviewDialog({
       if (!token) {
         throw new Error("Admin authentication required");
       }
-
-      const cleanReason = action === "reject" ? rejectionReason.trim() : "";
 
       const res = await fetch("/api/admin/verification/review", {
         method: "POST",
@@ -194,19 +209,22 @@ export function VerificationReviewDialog({
             email: recipientEmail,
             name: payload?.creatorName || request.creatorName,
             approved: action === "approve",
+            revoked: action === "revoke",
             reason: cleanReason,
             creatorUid: payload?.uid || request.uid,
             handle: payload?.handle || request.creatorHandle,
           });
         } catch (emailErr) {
-          console.warn("Verification reviewed but creator email failed:", emailErr);
+          console.warn("Verification updated but creator email failed:", emailErr);
         }
       }
 
       toast.success(
         action === "approve"
           ? "Verification approved"
-          : "Verification rejected",
+          : action === "revoke"
+            ? "Verification revoked"
+            : "Verification rejected",
       );
 
       onReviewed?.({
@@ -215,13 +233,14 @@ export function VerificationReviewDialog({
         uid: payload?.uid || request.uid,
         handle: payload?.handle || request.creatorHandle,
         verified: action === "approve",
+        reason: cleanReason || undefined,
       });
 
       onClose();
     } catch (error) {
-      console.error("Verification review failed:", error);
+      console.error("Verification action failed:", error);
       toast.error(
-        error instanceof Error ? error.message : "Failed to review verification",
+        error instanceof Error ? error.message : "Failed to update verification",
       );
     } finally {
       setProcessingAction(null);
@@ -250,7 +269,16 @@ export function VerificationReviewDialog({
             <Button variant="secondary" disabled={busy} onClick={onClose}>
               Close
             </Button>
-            {!isAlreadyVerified && (
+            {isAlreadyVerified ? (
+              <Button
+                variant="danger"
+                loading={processingAction === "revoke"}
+                disabled={busy || revocationReason.trim().length < 3}
+                onClick={() => void handleDecision("revoke")}
+              >
+                Revoke Verification
+              </Button>
+            ) : (
               <>
                 <Button
                   variant="danger"
@@ -306,6 +334,9 @@ export function VerificationReviewDialog({
                   <ShieldAlert className="mr-1 size-3.5" />
                   Pending Review
                 </Badge>
+              ) : request.status === "revoked" ||
+                request.creatorVerificationStatus === "revoked" ? (
+                <Badge tone="danger">Revoked</Badge>
               ) : request.status === "rejected" ? (
                 <Badge tone="danger">Rejected</Badge>
               ) : (
@@ -443,8 +474,26 @@ export function VerificationReviewDialog({
             )}
           </div>
 
-          {/* Rejection Reason Input */}
-          {!isAlreadyVerified && (
+          {/* Rejection or Revocation Reason Input */}
+          {isAlreadyVerified ? (
+            <div className="rounded-control border border-danger/30 bg-danger-bg/40 p-4">
+              <label
+                htmlFor="verification-revocation-reason"
+                className="mb-1.5 block text-caption font-semibold text-danger"
+              >
+                Revoke Verification Reason (required, sent to creator)
+              </label>
+              <textarea
+                id="verification-revocation-reason"
+                value={revocationReason}
+                onChange={(e) => setRevocationReason(e.target.value)}
+                placeholder="e.g. Submitted identity document expired or payout account mismatch detected."
+                rows={3}
+                disabled={busy}
+                className="w-full rounded-control border border-line bg-surface p-3 text-label text-fg outline-none focus:border-focus"
+              />
+            </div>
+          ) : (
             <div>
               <label
                 htmlFor="verification-rejection-reason"

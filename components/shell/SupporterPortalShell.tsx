@@ -6,6 +6,7 @@ import { useAuth } from "@/auth/AuthContext";
 import { PublicFooter } from "@/components/shell/PublicFooter";
 import { PublicHeader } from "@/components/shell/PublicHeader";
 import { SupporterShell } from "@/components/shell/SupporterShell";
+import { GlobalNoticePopup } from "@/components/ui/GlobalNoticePopup";
 import { LoadingState } from "@/components/ui/LoadingState";
 
 export function SupporterPortalShell({ children }: { children: ReactNode }) {
@@ -39,6 +40,7 @@ export function SupporterPortalShell({ children }: { children: ReactNode }) {
         {children}
       </main>
       <PublicFooter />
+      <GlobalNoticePopup />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { PublicHeader } from "@/components/shell/PublicHeader";
 import { PublicFooter } from "@/components/shell/PublicFooter";
+import { GlobalNoticePopup } from "@/components/ui/GlobalNoticePopup";
 
 export default function PublicProfileLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -9,6 +10,7 @@ export default function PublicProfileLayout({ children }: { children: React.Reac
         {children}
       </main>
       <PublicFooter />
+      <GlobalNoticePopup />
     </div>
   );
 }

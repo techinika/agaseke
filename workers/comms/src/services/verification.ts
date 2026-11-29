@@ -36,29 +36,52 @@ export const verificationRequest: EmailService = {
   },
 };
 
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 export const verificationFeedback: EmailService = {
   purpose: "verification_feedback",
   async resolveRecipients(data) {
     return { to: data.email as string };
   },
   buildSubject(data) {
-    return data.approved
-      ? "Agaseke Verification Successful"
-      : "Action Required: Agaseke Verification Update";
+    if (data.approved) return "Agaseke Verification Successful";
+    if (data.revoked) return "Action Required: Agaseke Verification Revoked";
+    return "Action Required: Agaseke Verification Update";
   },
   async buildTemplateData(data) {
-    const approved = data.approved as boolean;
+    const approved = Boolean(data.approved);
+    const revoked = Boolean(data.revoked);
+    const reasonText = typeof data.reason === "string" ? data.reason.trim() : "";
+    const safeReason = reasonText ? escapeHtml(reasonText) : "";
+
     return {
       headerColor: approved ? "#059669" : "#dc2626",
-      headerTitle: approved ? "Verified" : "Verification Update",
+      headerTitle: approved
+        ? "Verified"
+        : revoked
+          ? "Verification Revoked"
+          : "Verification Update",
       title: approved
         ? "Your verification was successful!"
-        : "Your verification needs attention",
+        : revoked
+          ? "Your creator verification has been revoked"
+          : "Your verification needs attention",
       body: approved
         ? `<p>Congratulations! Your identity has been verified. You can now receive payouts on Agaseke.</p>`
-        : `<p>Unfortunately, your verification was not approved.</p>
-           ${data.reason ? `<p><strong>Reason:</strong><br>${data.reason as string}</p>` : ""}
-           <p>Please submit a new verification request with corrected information.</p>`,
+        : revoked
+          ? `<p>Your creator verification status has been revoked by an administrator.</p>
+             ${safeReason ? `<p><strong>Reason:</strong><br>${safeReason}</p>` : ""}
+             <p>You can update your verification details and submit a new verification request from your creator settings.</p>`
+          : `<p>Unfortunately, your verification was not approved.</p>
+             ${safeReason ? `<p><strong>Reason:</strong><br>${safeReason}</p>` : ""}
+             <p>Please submit a new verification request with corrected information.</p>`,
       ctaText: approved ? "Go to Dashboard" : "Re-submit Verification",
       ctaUrl: approved
         ? `${data.appUrl}/creator`

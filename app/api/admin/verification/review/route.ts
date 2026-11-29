@@ -28,9 +28,9 @@ export async function POST(request: NextRequest) {
   }
 
   const action = body.action;
-  if (action !== "approve" && action !== "reject") {
+  if (action !== "approve" && action !== "reject" && action !== "revoke") {
     return NextResponse.json(
-      { error: "action must be approve or reject" },
+      { error: "action must be approve, reject, or revoke" },
       { status: 400 },
     );
   }
@@ -38,8 +38,17 @@ export async function POST(request: NextRequest) {
   const requestId = cleanString(body.requestId, 128);
   const rawUid = cleanString(body.uid, 128);
   const rawHandle = cleanString(body.handle, 100);
-  const rejectionReason =
-    action === "reject" ? cleanString(body.reason, 1000) : "";
+  const reason =
+    action === "reject" || action === "revoke"
+      ? cleanString(body.reason, 1000)
+      : "";
+
+  if (action === "revoke" && reason.length < 3) {
+    return NextResponse.json(
+      { error: "A reason (at least 3 characters) is required to revoke verification" },
+      { status: 400 },
+    );
+  }
 
   if (requestId && !REQUEST_ID_RE.test(requestId)) {
     return NextResponse.json({ error: "Invalid requestId" }, { status: 400 });
@@ -56,6 +65,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const isApprove = action === "approve";
+    const isRevoke = action === "revoke";
     let targetRequestSnap: FirebaseFirestore.DocumentSnapshot | null = null;
     if (requestId) {
       const snap = await adminDb.collection("verificationRequests").doc(requestId).get();
@@ -114,7 +124,7 @@ export async function POST(request: NextRequest) {
       ? await adminDb
           .collection("verificationRequests")
           .where("uid", "==", targetUid)
-          .where("status", "==", "pending")
+          .where("status", "in", isRevoke ? ["pending", "approved"] : ["pending"])
           .get()
       : null;
 
@@ -134,7 +144,10 @@ export async function POST(request: NextRequest) {
 
     const batch = adminDb.batch();
     const requestRefsToUpdate = new Map<string, FirebaseFirestore.DocumentReference>();
-    if (targetRequestSnap?.exists && requestData.status === "pending") {
+    if (
+      targetRequestSnap?.exists &&
+      (requestData.status === "pending" || (isRevoke && requestData.status === "approved"))
+    ) {
       requestRefsToUpdate.set(targetRequestSnap.id, targetRequestSnap.ref);
     }
     if (pendingSnap) {
@@ -144,7 +157,7 @@ export async function POST(request: NextRequest) {
     }
 
     const reviewTimestamp = admin.firestore.FieldValue.serverTimestamp();
-    const nextStatus = isApprove ? "approved" : "rejected";
+    const nextStatus = isApprove ? "approved" : isRevoke ? "revoked" : "rejected";
 
     for (const ref of requestRefsToUpdate.values()) {
       batch.update(ref, {
@@ -152,7 +165,14 @@ export async function POST(request: NextRequest) {
         reviewedBy: authUser.uid,
         reviewedAt: reviewTimestamp,
         updatedAt: reviewTimestamp,
-        rejectionReason,
+        rejectionReason: reason,
+        ...(isRevoke
+          ? {
+              revocationReason: reason,
+              revokedBy: authUser.uid,
+              revokedAt: reviewTimestamp,
+            }
+          : {}),
         ...(targetHandle ? { creatorHandle: targetHandle, handle: targetHandle } : {}),
         ...(resolvedCreatorName ? { creatorName: resolvedCreatorName } : {}),
       });
@@ -165,7 +185,18 @@ export async function POST(request: NextRequest) {
         verificationSubmitted: true,
         verificationReviewedBy: authUser.uid,
         verificationReviewedAt: reviewTimestamp,
-        verificationRejectionReason: rejectionReason,
+        verificationRejectionReason: reason,
+        ...(isRevoke
+          ? {
+              verificationRevokedReason: reason,
+              verificationRevokedBy: authUser.uid,
+              verificationRevokedAt: reviewTimestamp,
+            }
+          : isApprove
+            ? {
+                verificationRevokedReason: "",
+              }
+            : {}),
         updatedAt: reviewTimestamp,
       };
 
@@ -226,13 +257,23 @@ export async function POST(request: NextRequest) {
       const notifRef = adminDb.collection("notifications").doc();
       batch.set(notifRef, {
         userId: targetUid,
-        type: isApprove ? "verification_approved" : "verification_rejected",
-        title: isApprove ? "Verification Approved" : "Verification Needs Attention",
+        type: isApprove
+          ? "verification_approved"
+          : isRevoke
+            ? "verification_revoked"
+            : "verification_rejected",
+        title: isApprove
+          ? "Verification Approved"
+          : isRevoke
+            ? "Verification Revoked"
+            : "Verification Needs Attention",
         message: isApprove
           ? "Your creator account is verified! Payouts are now unlocked."
-          : rejectionReason
-            ? `Your verification request was not approved: ${rejectionReason}`
-            : "Your verification request was not approved. Please review your details and resubmit.",
+          : isRevoke
+            ? `Your creator verification was revoked: ${reason}`
+            : reason
+              ? `Your verification request was not approved: ${reason}`
+              : "Your verification request was not approved. Please review your details and resubmit.",
         link: "/creator/settings?tab=verification",
         read: false,
         createdAt: reviewTimestamp,
@@ -243,12 +284,13 @@ export async function POST(request: NextRequest) {
     batch.set(logRef, {
       level: isApprove ? "success" : "warning",
       category: "verification",
-      message: `Verification ${action}: ${creatorName}${targetHandle ? ` (@${targetHandle})` : ""}`,
+      message: `Verification ${action}: ${creatorName}${targetHandle ? ` (@${targetHandle})` : ""}${reason ? ` — ${reason}` : ""}`,
       creatorId: targetUid || null,
       creatorHandle: targetHandle || null,
       actorUid: authUser.uid,
       actorEmail: authUser.email ?? null,
       requestId: requestId || null,
+      reason: reason || null,
       updatedRequestCount: requestRefsToUpdate.size,
       createdAt: reviewTimestamp,
     });

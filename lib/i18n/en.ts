@@ -462,6 +462,17 @@ export const en = {
     checkVerify: "ID verification",
     checkDone: "Done",
     checkTodo: "To do",
+    firstShare: {
+      title: "Your Agaseke page is live!",
+      description:
+        "Before you start exploring your dashboard, copy your link or download your QR code to share with supporters.",
+      linkLabel: "Your public page link",
+      copyLink: "Copy link",
+      copied: "Copied!",
+      qrHint: "Download or scan to open your page",
+      continue: "Go to my dashboard",
+      saving: "Opening dashboard…",
+    },
   },
   creatorLayout: {
     yourPage: "Your page",
@@ -563,10 +574,10 @@ export const en = {
     location: {
       title: "Location and currency",
       description: "Where are you based and how should we show prices?",
-      note: "Optional. You can set these later in Creator Settings, but neither can be changed once set.",
+      note: "Optional. You can set these later in Creator Settings. Once set, your country can only be updated once per month, and your currency cannot be changed.",
       country: "Your country",
       countryPlaceholder: "Select your country",
-      countryWarning: "Once set, your country cannot be changed. Choose carefully.",
+      countryWarning: "Once set, your country can only be changed once every month. Choose carefully.",
       currency: "Preferred currency",
       currencyPlaceholder: "Select a currency",
       currencyWarning: "Once set, your currency cannot be changed. Choose carefully.",
@@ -637,6 +648,10 @@ export const en = {
         title: "Verification needs attention",
         body: "Please check your details and submit them again.",
       },
+      revoked: {
+        title: "Verification revoked",
+        body: "Your verification was revoked. Review the reason below and submit updated details to re-verify.",
+      },
       update: "Update details",
       start: "Start verification",
     },
@@ -689,6 +704,12 @@ export const en = {
     title: "Something went wrong",
     body: "Check your connection and try again.",
     retry: "Try again",
+  },
+  notices: {
+    announcement: "Notice",
+    gotIt: "Got it",
+    openLink: "Open link",
+    close: "Close notice",
   },
 } as const;
 
