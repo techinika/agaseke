@@ -135,7 +135,7 @@ describe("white-label creator emails & full-article newsletters", () => {
       buildCreatorSenderAddress: (params: {
         displayName?: string | null;
         handle?: unknown;
-        domain: "mail.agaseke.me" | "comms.agaseke.me";
+        domain: "comms.agaseke.me";
         fallbackFrom?: string;
       }) => string | undefined;
       normalizeCreatorHandleForEmail: (raw: unknown) => string | null;
@@ -147,15 +147,15 @@ describe("white-label creator emails & full-article newsletters", () => {
     const sender = buildCreatorSenderAddress({
       displayName: 'Aline\r\nBcc: evil@attacker.com "Studio" <x>',
       handle: "@aline_art",
-      domain: "mail.agaseke.me",
+      domain: "comms.agaseke.me",
     });
-    expect(sender).toBe("Aline Bcc: evil@attacker.com Studio x <aline_art@mail.agaseke.me>");
+    expect(sender).toBe("Aline Bcc: evil@attacker.com Studio x <aline_art@comms.agaseke.me>");
     expect(sender).not.toMatch(/[\r\n]/);
 
     const blockedDomain = buildCreatorSenderAddress({
       displayName: "Aline",
       handle: "aline",
-      domain: "evil.example.com" as "mail.agaseke.me",
+      domain: "mail.agaseke.me" as "comms.agaseke.me",
       fallbackFrom: "Agaseke <hello@agaseke.me>",
     });
     expect(blockedDomain).toBe("Agaseke <hello@agaseke.me>");
@@ -259,7 +259,7 @@ describe("white-label creator emails & full-article newsletters", () => {
     expect(plainText).toContain("---\nSent via Agaseke");
   });
 
-  it("sends custom supporter thank-you emails via @mail.agaseke.me and creator broadcasts via @comms.agaseke.me", async () => {
+  it("sends custom supporter thank-you emails and creator broadcasts via @comms.agaseke.me", async () => {
     const supportPath = new URL(
       "../../workers/comms/src/services/support.ts",
       import.meta.url,
@@ -280,7 +280,7 @@ describe("white-label creator emails & full-article newsletters", () => {
       { creatorHandle: "aline", emailBrandName: "Aline Creative" },
       {},
     );
-    expect(thankYouSender).toBe("Aline Creative <aline@mail.agaseke.me>");
+    expect(thankYouSender).toBe("Aline Creative <aline@comms.agaseke.me>");
 
     const thankYouRecipients = await supportThankYou.resolveRecipients(
       { supporterEmail: "fan@example.com", supporterName: "Jean Bosco" },

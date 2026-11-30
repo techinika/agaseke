@@ -1125,11 +1125,8 @@ export default function CreatorSettings() {
                         Custom Email Branding &amp; Thank-You Note
                       </h3>
                       <p className="text-label text-muted-fg">
-                        Send signed-in supporters an automatic thank-you email from{" "}
-                        <span className="font-semibold text-fg">
-                          {creatorData?.handle}@mail.agaseke.me
-                        </span>{" "}
-                        and newsletters from{" "}
+                        Send signed-in supporters an automatic thank-you email,
+                        newsletters, and broadcasts from{" "}
                         <span className="font-semibold text-fg">
                           {creatorData?.handle}@comms.agaseke.me
                         </span>
@@ -1163,20 +1160,14 @@ export default function CreatorSettings() {
                   />
                   <FormField
                     id="creator-email-addresses"
-                    label="Your Custom Sender Addresses"
+                    label="Your Custom Sender Address"
                   >
                     <div className="space-y-1 rounded-control border border-line bg-surface-sunken px-3.5 py-2.5 text-caption text-muted-fg">
                       <p className="truncate font-semibold text-fg">
-                        {creatorData?.handle}@mail.agaseke.me{" "}
-                        <span className="font-normal text-muted-fg">
-                          (Thank-you emails)
-                        </span>
+                        {creatorData?.handle}@comms.agaseke.me
                       </p>
-                      <p className="truncate font-semibold text-fg">
-                        {creatorData?.handle}@comms.agaseke.me{" "}
-                        <span className="font-normal text-muted-fg">
-                          (Newsletters &amp; broadcasts)
-                        </span>
+                      <p className="text-caption text-muted-fg">
+                        Used for supporter thank-you emails, newsletters &amp; broadcasts
                       </p>
                     </div>
                   </FormField>

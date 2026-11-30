@@ -60,7 +60,7 @@ export const supportThankYou: EmailService = {
     return buildCreatorSenderAddress({
       displayName: branding.brandName,
       handle,
-      domain: "mail.agaseke.me",
+      domain: "comms.agaseke.me",
     });
   },
   buildSubject(data) {

@@ -135,7 +135,6 @@ async function signV4(params: {
 }
 
 export const ALLOWED_CREATOR_SENDER_DOMAINS = [
-  "mail.agaseke.me",
   "comms.agaseke.me",
 ] as const;
 
