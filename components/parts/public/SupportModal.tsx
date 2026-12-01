@@ -49,7 +49,7 @@ export function SupportModal({
 
   const CREATOR_SHARE = Number(process.env.NEXT_PUBLIC_CREATOR_SHARE) || 0.9;
 
-  const sendSupportEmail = async (txAmount: number) => {
+  const sendSupportEmail = async (txAmount: number, txRef?: string) => {
     try {
       const creatorRef = doc(db, "profiles", uid);
       const creatorSnap = await getDoc(creatorRef);
@@ -57,7 +57,10 @@ export function SupportModal({
         const profileData = creatorSnap.data();
         await sendCommsEmail("support_received", {
           creatorEmail: profileData.email || "",
+          creatorHandle: creatorId,
+          creatorUid: uid,
           creatorName,
+          txRef: txRef || undefined,
           supporterName: currentUser?.displayName || "A generous supporter",
           amount: txAmount,
           message: message.trim() || null,
@@ -138,7 +141,7 @@ export function SupportModal({
       if (txData.status === "success" || txData.status === "successful") {
         if (unsubscribeRef.current) unsubscribeRef.current();
         setStep("success");
-        sendSupportEmail(Number(txData.amount) * CREATOR_SHARE);
+        sendSupportEmail(Number(txData.amount) * CREATOR_SHARE, reference);
         toast.success("Payment verified!");
       } else if (txData.status === "failed") {
         if (unsubscribeRef.current) unsubscribeRef.current();

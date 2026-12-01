@@ -25,14 +25,14 @@ export async function generateMetadata({
 
   if (!post) {
     return {
-      title: "Article Not Found | Agaseke",
+      title: "Article Not Found",
       robots: { index: false, follow: false },
     };
   }
 
   if (isGatedVisibility(post)) {
     const defaultImage = `${baseUrl}/agaseke.png`;
-    const title = "Protected Article | Agaseke";
+    const title = "Protected Article";
     const description =
       "Unlock this article from its creator on Agaseke.";
     return {
@@ -40,7 +40,7 @@ export async function generateMetadata({
       description,
       robots: { index: false, follow: false },
       openGraph: {
-        title,
+        title: `${title} | Agaseke`,
         description,
         siteName: "Agaseke",
         images: [{ url: defaultImage, width: 1200, height: 630 }],
@@ -48,7 +48,7 @@ export async function generateMetadata({
       },
       twitter: {
         card: "summary_large_image",
-        title,
+        title: `${title} | Agaseke`,
         description,
         images: [defaultImage],
       },
@@ -58,7 +58,7 @@ export async function generateMetadata({
   const { creator, handle } = await getCreatorForPost(post);
   const creatorName = (creator as any)?.name || handle || "Creator";
   const rawTitle = String((post as any).title || "Article").trim();
-  const title = `${rawTitle} — ${creatorName} | Agaseke`;
+  const title = `${rawTitle} — ${creatorName}`;
   const rawDesc = String(
     (post as any).shortDescription || (post as any).description || "",
   )
@@ -66,7 +66,7 @@ export async function generateMetadata({
     .replace(/\s+/g, " ")
     .trim();
   const description =
-    rawDesc.slice(0, 160) || `Read "${rawTitle}" by ${creatorName} on Agaseke.`;
+    rawDesc.slice(0, 158) || `Read "${rawTitle}" by ${creatorName} on Agaseke.`;
   const coverUrl = String(
     (post as any).coverUrl || (post as any).contentUrl || `${baseUrl}/agaseke.png`,
   );
@@ -79,7 +79,7 @@ export async function generateMetadata({
       canonical: canonicalPath,
     },
     openGraph: {
-      title,
+      title: `${title} | Agaseke`,
       description,
       url: `${baseUrl}${canonicalPath}`,
       siteName: "Agaseke",
@@ -89,7 +89,7 @@ export async function generateMetadata({
     },
     twitter: {
       card: "summary_large_image",
-      title,
+      title: `${title} | Agaseke`,
       description,
       images: [coverUrl],
     },

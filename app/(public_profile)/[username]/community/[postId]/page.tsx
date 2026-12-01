@@ -8,6 +8,8 @@ import PostDetailPage from "@/components/pages/public/PostDetailPage";
 import ArticleReaderPage from "@/components/pages/public/ArticleReaderPage";
 import ArticleSchema from "@/components/seo/ArticleSchema";
 import PostSchema from "@/components/seo/PostSchema";
+import { isGatedVisibility } from "@/lib/contentAccess";
+import { clampDescription, creatorOwnsDocument } from "@/lib/seo";
 import {
   getCreatorByHandle,
   getMoreCreatorPosts,
@@ -28,13 +30,13 @@ export async function generateMetadata({
     getPostById(postId),
   ]);
 
-  if (!creator || !post) {
-    return { title: "Post Not Found | Agaseke", robots: { index: false } };
+  if (!creator || !post || !creatorOwnsDocument(post as any, creator as any, username)) {
+    return { title: "Post Not Found", robots: { index: false, follow: false } };
   }
 
-  if ((post as any).isPrivate === true) {
+  if (isGatedVisibility(post)) {
     const defaultImage = `${baseUrl}/agaseke.png`;
-    const title = "Supporters-only post | Agaseke";
+    const title = "Supporters-only post";
     const description =
       "This post is available to supporters of its creator on Agaseke.";
     return {
@@ -42,7 +44,7 @@ export async function generateMetadata({
       description,
       robots: { index: false, follow: false },
       openGraph: {
-        title,
+        title: `${title} | Agaseke`,
         description,
         siteName: "Agaseke",
         images: [{ url: defaultImage, width: 1200, height: 630 }],
@@ -50,7 +52,7 @@ export async function generateMetadata({
       },
       twitter: {
         card: "summary_large_image",
-        title,
+        title: `${title} | Agaseke`,
         description,
         images: [defaultImage],
       },
@@ -59,12 +61,13 @@ export async function generateMetadata({
 
   const displayName = (creator as any).name || username;
   const title = (post as any).title || `Post by ${displayName}`;
-  const description =
-    ((post as any).shortDescription ||
+  const description = clampDescription(
+    (post as any).shortDescription ||
       (post as any).description ||
       (post as any).content ||
-      "")?.slice(0, 180) ||
-    `View "${title}" by ${displayName} on Agaseke.`;
+      "",
+    `View "${title}" by ${displayName} on Agaseke.`,
+  );
   const canonical =
     (post as any).type === "article" && (post as any).slug
       ? `/articles/${(post as any).slug}`
@@ -78,13 +81,13 @@ export async function generateMetadata({
     (post as any).createdAt?.toDate?.()?.toISOString?.() || undefined;
 
   return {
-    title: `${title} · ${displayName} | Agaseke`,
+    title: `${title} · ${displayName}`,
     description,
     alternates: { canonical },
     keywords: [displayName, username, title, "community post", "Agaseke"],
     authors: [{ name: displayName, url: `${baseUrl}/${username}` }],
     openGraph: {
-      title: `${title} · ${displayName}`,
+      title: `${title} · ${displayName} | Agaseke`,
       description,
       url: `${baseUrl}${canonical}`,
       siteName: "Agaseke",
@@ -101,7 +104,7 @@ export async function generateMetadata({
     },
     twitter: {
       card: "summary_large_image",
-      title: `${title} · ${displayName}`,
+      title: `${title} · ${displayName} | Agaseke`,
       description,
       images: [image],
     },
@@ -121,14 +124,14 @@ export default async function CreatorPostPage({
     getMoreCreatorPosts(username, postId),
   ]);
 
-  if (!post) {
+  if (!creator || !post || !creatorOwnsDocument(post as any, creator as any, username)) {
     notFound();
   }
 
   const displayName = (creator as any)?.name || username;
   const title = (post as any)?.title || `Post by ${displayName}`;
   const isArticle = (post as any)?.type === "article" && (post as any)?.slug;
-  const isPrivate = (post as any)?.isPrivate === true;
+  const isPrivate = isGatedVisibility(post);
   const publishedTime = (post as any)?.createdAt
     ?.toDate?.()
     ?.toISOString?.() as string | undefined;
@@ -144,10 +147,10 @@ export default async function CreatorPostPage({
         {!isPrivate && (
           <ArticleSchema
             headline={title}
-            description={
-              (post as any)?.shortDescription ||
-              `Read "${title}" by ${displayName} on Agaseke.`
-            }
+            description={clampDescription(
+              (post as any)?.shortDescription || (post as any)?.description,
+              `Read "${title}" by ${displayName} on Agaseke.`,
+            )}
             image={
               (post as any)?.coverUrl ||
               (post as any)?.contentUrl ||
@@ -178,11 +181,10 @@ export default async function CreatorPostPage({
       {!isPrivate && (
         <PostSchema
           headline={title}
-          description={
-            serializedPost.description ||
-            serializedPost.content ||
-            `View "${title}" by ${displayName} on Agaseke.`
-          }
+          description={clampDescription(
+            serializedPost.description || serializedPost.content,
+            `View "${title}" by ${displayName} on Agaseke.`,
+          )}
           image={
             typeof serializedPost.contentUrl === "string"
               ? serializedPost.contentUrl

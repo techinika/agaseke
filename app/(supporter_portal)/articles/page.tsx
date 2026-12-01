@@ -8,7 +8,7 @@ import { getBreadcrumbSchema, getOrganizationSchema } from "@/lib/schemas";
 export const revalidate = 120;
 
 export const metadata: Metadata = {
-  title: "Creator Articles & Essays | Agaseke",
+  title: "Creator Articles & Essays",
   description:
     "Read long-form articles, guides, and stories published directly by African creators on Agaseke.",
   keywords: [

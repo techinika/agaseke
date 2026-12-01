@@ -5,6 +5,7 @@ import { logEmailSend } from "../logger";
 import { sendSesEmail } from "../ses";
 import { renderEmailHtml, renderEmailText } from "../template";
 import { fetchCreatorEmail } from "./helpers";
+import { escapeHtml } from "./sanitize";
 
 interface BookingDoc {
   id: string;
@@ -146,12 +147,17 @@ export async function sendBookingReminders(env: Env): Promise<{
     const when = preferredTime ? `${preferredDate} at ${preferredTime}` : preferredDate;
     const whereText = meetingLocation ? `${meetingLocation}${preferredType ? ` (${preferredType})` : ""}` : preferredType;
 
+    const safeCreatorName = escapeHtml(creatorName || "your host");
+    const safeBookerName = escapeHtml(bookerName || "there");
+    const safeWhen = escapeHtml(when);
+    const safeWhereText = escapeHtml(whereText);
+
     if (bookerEmail) {
       recipientEmails.push({
         email: bookerEmail,
         name: bookerName || bookerEmail.split("@")[0] || "there",
         subject: `Reminder: Your meeting with ${creatorName} is tomorrow`,
-        body: `Hi ${bookerName || "there"},<br/><br/>This is a friendly reminder that your meeting with <strong>${creatorName}</strong> is scheduled for <strong>${when}</strong>.${whereText ? ` It will take place at ${whereText}.` : ""}<br/><br/>Please be ready and on time.`,
+        body: `Hi ${safeBookerName},<br/><br/>This is a friendly reminder that your meeting with <strong>${safeCreatorName}</strong> is scheduled for <strong>${safeWhen}</strong>.${safeWhereText ? ` It will take place at ${safeWhereText}.` : ""}<br/><br/>Please be ready and on time.`,
       });
     }
 
@@ -161,15 +167,18 @@ export async function sendBookingReminders(env: Env): Promise<{
         email: creatorEmail,
         name: creatorName || creatorEmail.split("@")[0] || "there",
         subject: `Reminder: You have a meeting with ${bookerName} tomorrow`,
-        body: `Hi ${creatorName || "there"},<br/><br/>This is a friendly reminder that you have a meeting with <strong>${bookerName || "a supporter"}</strong> scheduled for <strong>${when}</strong>.${whereText ? ` It will take place at ${whereText}.` : ""}<br/><br/>Open your bookings dashboard to confirm the details.`,
+        body: `Hi ${safeCreatorName},<br/><br/>This is a friendly reminder that you have a meeting with <strong>${escapeHtml(bookerName || "a supporter")}</strong> scheduled for <strong>${safeWhen}</strong>.${safeWhereText ? ` It will take place at ${safeWhereText}.` : ""}<br/><br/>Open your bookings dashboard to confirm the details.`,
       });
     }
 
-    const creatorCtaUrl = creatorHandle ? `/${creatorHandle}/community` : "/community";
+    const creatorCtaUrl = creatorHandle
+      ? `${appUrl}/${encodeURIComponent(creatorHandle)}/community`
+      : `${appUrl}/community`;
     const emails: Array<{ email: string; html: string; text: string }> = [];
 
     for (const recipient of recipientEmails) {
-      const ctaUrl = recipient.email === creatorEmail ? "/creator/bookings" : creatorCtaUrl;
+      const ctaUrl =
+        recipient.email === creatorEmail ? `${appUrl}/creator/bookings` : creatorCtaUrl;
       const templateData: EmailTemplateData = {
         headerColor: "#ea580c",
         headerTitle: "Agaseke",

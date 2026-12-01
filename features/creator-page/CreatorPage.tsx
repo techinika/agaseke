@@ -101,6 +101,7 @@ export default function CreatorPage({
   publicPosts: initialPublicPosts,
   referralId: initialReferralId,
   supporterCount: initialSupporterCount,
+  highlights: initialHighlights = [],
 }: CreatorPageProps) {
   const { user, isLoggedIn, isCreator } = useAuth();
   const data = useCreatorPageData(username, {
@@ -343,6 +344,7 @@ export default function CreatorPage({
         photoURL={photoURL}
         socials={socials}
         partners={data.partners}
+        highlights={initialHighlights}
         tabs={tabs}
         activeTab={activeTab}
         onTabChange={setActiveTab}

@@ -1,15 +1,17 @@
 import HelpCenter from "@/components/pages/HelpCenterPage";
 import { Metadata } from "next";
+import { baseUrl } from "@/lib/baseUrl";
 
 export const metadata: Metadata = {
-  title: "Help Center | Agaseke for Creators",
+  title: "Help Center",
   description:
-    "Find answers and get support for Agaseke for Creators creators and supporters.",
+    "Find answers and get support for Agaseke creators and supporters.",
+  alternates: { canonical: "/help-center" },
   openGraph: {
-    title: "Help Center | Agaseke for Creators",
+    title: "Help Center | Agaseke",
     description:
-      "Find answers and get support for Agaseke for Creators creators and supporters.",
-    url: process.env.NEXT_PUBLIC_BASE_URL || "https://agaseke.me/help-center",
+      "Find answers and get support for Agaseke creators and supporters.",
+    url: `${baseUrl}/help-center`,
     siteName: "Agaseke",
     images: [
       {

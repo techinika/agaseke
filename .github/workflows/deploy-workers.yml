@@ -1,0 +1,95 @@
+name: Deploy Workers
+
+# Required GitHub repository secrets:
+#   - CLOUDFLARE_API_TOKEN: Cloudflare API token with "Edit Cloudflare Workers"
+#     (and Workers KV/Queues/R2/Routes edit) permissions.
+#   - CLOUDFLARE_ACCOUNT_ID (optional): Needed only if the API token has access
+#     to multiple Cloudflare accounts.
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+    inputs:
+      worker:
+        description: "Worker to deploy (default: all)"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - bookings
+          - comms
+          - community
+          - general
+          - payments
+          - store
+          - support
+          - upload
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-workers-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify workers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Run payments worker tests
+        run: npx vitest run --root workers/payments
+
+      - name: Run upload worker tests
+        run: npx vitest run --root workers/upload
+
+      - name: Run community worker tests
+        run: npx vitest run --root workers/community
+
+  deploy:
+    name: Deploy ${{ matrix.worker }}
+    needs: verify
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.worker == 'all' || inputs.worker == matrix.worker }}
+    strategy:
+      fail-fast: false
+      matrix:
+        worker:
+          - bookings
+          - comms
+          - community
+          - general
+          - payments
+          - store
+          - support
+          - upload
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install worker dependencies
+        working-directory: workers/${{ matrix.worker }}
+        run: npm install --no-audit --no-fund
+
+      - name: Deploy ${{ matrix.worker }} to Cloudflare Workers
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: workers/${{ matrix.worker }}
+          wranglerVersion: "4.107.0"

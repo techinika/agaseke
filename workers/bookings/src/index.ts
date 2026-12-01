@@ -36,7 +36,26 @@ function getClientIp(request: Request): string {
     "unknown";
 }
 
-function isRateLimited(request: Request, maxRequests = 30, windowMs = 60000): Response | null {
+function timingSafeEqualString(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const aBytes = enc.encode(a);
+  const bBytes = enc.encode(b);
+  const len = Math.max(aBytes.byteLength, bBytes.byteLength);
+  let diff = aBytes.byteLength ^ bBytes.byteLength;
+  for (let i = 0; i < len; i++) {
+    const ba = i < aBytes.byteLength ? aBytes[i] : 0;
+    const bb = i < bBytes.byteLength ? bBytes[i] : 0;
+    diff |= ba ^ bb;
+  }
+  return diff === 0;
+}
+
+function isRateLimited(
+  request: Request,
+  maxRequests = 30,
+  windowMs = 60000,
+  origin?: string | null,
+): Response | null {
   const ip = getClientIp(request);
   const path = new URL(request.url).pathname;
   const result = checkRateLimit(`${ip}:${path}`, maxRequests, windowMs);
@@ -46,6 +65,7 @@ function isRateLimited(request: Request, maxRequests = 30, windowMs = 60000): Re
       headers: {
         "content-type": "application/json",
         "retry-after": String(Math.ceil((result.resetAt - Date.now()) / 1000)),
+        ...corsHeaders(origin || null),
       },
     });
   }
@@ -72,10 +92,14 @@ export default {
       }
 
       if (url.pathname === "/api/bookings/callback") {
-        const limited = isRateLimited(request, 30, 60000);
+        const limited = isRateLimited(request, 30, 60000, origin);
         if (limited) return limited;
         const authHeader = request.headers.get("X-Internal-Auth");
-        if (!authHeader || authHeader !== env.INTERNAL_AUTH_SECRET) {
+        if (
+          !env.INTERNAL_AUTH_SECRET ||
+          !authHeader ||
+          !timingSafeEqualString(authHeader, env.INTERNAL_AUTH_SECRET)
+        ) {
           return json({ error: "Unauthorized" }, 401, origin);
         }
         try {
@@ -83,9 +107,8 @@ export default {
           const result = await handleBookingCallback(env, body);
           return json(result, 200, origin);
         } catch (err: unknown) {
-          const message = err instanceof Error ? err.message : "Internal error";
           console.error("Booking callback error:", err);
-          return json({ error: message }, 500, origin);
+          return json({ error: "Internal server error" }, 500, origin);
         }
       }
 
@@ -94,7 +117,7 @@ export default {
         if (auth instanceof Response) return auth;
 
         if (url.pathname === "/api/bookings/create") {
-          const limited = isRateLimited(request, 10, 60000);
+          const limited = isRateLimited(request, 10, 60000, origin);
           if (limited) return limited;
           const body = (await request.json()) as CreateBookingRequest;
           body.bookerId = auth.uid;
@@ -106,7 +129,7 @@ export default {
         }
 
         if (url.pathname === "/api/bookings/respond") {
-          const limited = isRateLimited(request, 10, 60000);
+          const limited = isRateLimited(request, 10, 60000, origin);
           if (limited) return limited;
           const body = (await request.json()) as RespondBookingRequest;
           const result = await respondToBooking(env, body, auth);
@@ -118,7 +141,7 @@ export default {
         }
 
         if (url.pathname === "/api/bookings/availability") {
-          const limited = isRateLimited(request, 30, 60000);
+          const limited = isRateLimited(request, 30, 60000, origin);
           if (limited) return limited;
           const body = (await request.json()) as AvailabilityRequest;
           if (!body.creatorHandle) {
@@ -153,7 +176,7 @@ export default {
             },
           );
         } catch {}
-        return json({ error: message }, 500, origin);
+        return json({ error: "Internal server error" }, 500, origin);
       }
     } finally {
       drainPending(ctx);

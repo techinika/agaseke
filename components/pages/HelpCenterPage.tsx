@@ -98,7 +98,12 @@ export default function HelpCenter() {
     <div className="bg-canvas pb-20 text-fg">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(jsonLd)
+            .replace(/</g, "\\u003c")
+            .replace(/>/g, "\\u003e")
+            .replace(/&/g, "\\u0026"),
+        }}
       />
 
       <section className="border-b border-line bg-canvas px-4 py-12 sm:px-6 sm:py-16 lg:px-8">

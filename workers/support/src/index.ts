@@ -14,7 +14,26 @@ function getClientIp(request: Request): string {
     "unknown";
 }
 
-function isRateLimited(request: Request, maxRequests = 30, windowMs = 60000): Response | null {
+function timingSafeEqualString(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const aBytes = enc.encode(a);
+  const bBytes = enc.encode(b);
+  const len = Math.max(aBytes.byteLength, bBytes.byteLength);
+  let diff = aBytes.byteLength ^ bBytes.byteLength;
+  for (let i = 0; i < len; i++) {
+    const ba = i < aBytes.byteLength ? aBytes[i] : 0;
+    const bb = i < bBytes.byteLength ? bBytes[i] : 0;
+    diff |= ba ^ bb;
+  }
+  return diff === 0;
+}
+
+function isRateLimited(
+  request: Request,
+  maxRequests = 30,
+  windowMs = 60000,
+  origin?: string | null,
+): Response | null {
   const ip = getClientIp(request);
   const path = new URL(request.url).pathname;
   const result = checkRateLimit(`${ip}:${path}`, maxRequests, windowMs);
@@ -24,6 +43,7 @@ function isRateLimited(request: Request, maxRequests = 30, windowMs = 60000): Re
       headers: {
         "content-type": "application/json",
         "retry-after": String(Math.ceil((result.resetAt - Date.now()) / 1000)),
+        ...corsHeaders(origin || null),
       },
     });
   }
@@ -60,10 +80,14 @@ export default {
       }
 
       if (url.pathname === "/api/support/callback") {
-        const limited = isRateLimited(request, 30, 60000);
+        const limited = isRateLimited(request, 30, 60000, origin);
         if (limited) return limited;
         const authHeader = request.headers.get("X-Internal-Auth");
-        if (!authHeader || authHeader !== env.INTERNAL_AUTH_SECRET) {
+        if (
+          !env.INTERNAL_AUTH_SECRET ||
+          !authHeader ||
+          !timingSafeEqualString(authHeader, env.INTERNAL_AUTH_SECRET)
+        ) {
           return json({ error: "Unauthorized" }, 401, origin);
         }
         try {
@@ -71,9 +95,8 @@ export default {
           const result = await handleSupportCallback(env, body);
           return json(result, 200, origin);
         } catch (err: unknown) {
-          const message = err instanceof Error ? err.message : "Internal error";
           console.error("Support callback error:", err);
-          return json({ error: message }, 500, origin);
+          return json({ error: "Internal server error" }, 500, origin);
         }
       }
 
@@ -82,7 +105,7 @@ export default {
         if (auth instanceof Response) return auth;
 
         if (url.pathname === "/api/support/status" && request.method === "POST") {
-          const limited = isRateLimited(request, 20, 60000);
+          const limited = isRateLimited(request, 20, 60000, origin);
           if (limited) return limited;
           const body = (await request.json()) as { ref?: string };
           if (!body.ref) {
@@ -99,6 +122,24 @@ export default {
           const data = extractFirestoreDocument(
             docs[0].fields as Record<string, unknown>,
           );
+          const ownerUids = [
+            data.supporterId,
+            data.buyerId,
+            data.initiatedBy,
+            data.creatorUid,
+          ]
+            .map((v) => (typeof v === "string" ? v.trim() : ""))
+            .filter((v) => v && v !== "anonymous");
+          const callerEmail = auth.email?.trim().toLowerCase() || "";
+          const ownerEmails = [data.supporterEmail, data.buyerEmail, data.email]
+            .map((v) => (typeof v === "string" ? v.trim().toLowerCase() : ""))
+            .filter(Boolean);
+          const isOwner =
+            ownerUids.includes(auth.uid) ||
+            (Boolean(callerEmail) && ownerEmails.includes(callerEmail));
+          if (!isOwner) {
+            return json({ error: "Forbidden" }, 403, origin);
+          }
           return json({ status: data.status || "unknown" }, 200, origin);
         }
 
@@ -118,7 +159,7 @@ export default {
             },
           );
         } catch {}
-        return json({ error: message }, 500, origin);
+        return json({ error: "Internal server error" }, 500, origin);
       }
     } finally {
       drainPending(ctx);

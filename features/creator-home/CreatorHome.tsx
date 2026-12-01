@@ -26,12 +26,14 @@ import { formatDistanceToNow } from "date-fns";
 import { formatMoney } from "@/lib/format/money";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
-import type { EarningsSource } from "@/lib/payouts/earningsBreakdown";
+import {
+  isSuccessfulTransactionStatus,
+  type EarningsSource,
+} from "@/lib/payouts/earningsBreakdown";
+import { CREATOR_SPACE_RECENT_TRANSACTIONS_LIMIT } from "./api";
 import type { CreatorHomeTransaction, CreatorHomeTransactionType } from "./types";
 
 const LOADING_COUNT = 4;
-
-const SUCCESS_STATUSES = new Set(["successful", "success", "paid", "completed", "applied"]);
 
 const SOURCE_LABELS: Record<EarningsSource, string> = {
   community: "Community subscriptions",
@@ -78,8 +80,8 @@ function getTransactionTypeTone(type: CreatorHomeTransactionType): BadgeTone {
 }
 
 function getTransactionStatusBadge(status?: string): { label: string; tone: BadgeTone } | null {
-  const normalized = (status || "successful").trim().toLowerCase();
-  if (SUCCESS_STATUSES.has(normalized)) return null;
+  if (isSuccessfulTransactionStatus(status)) return null;
+  const normalized = (status || "pending").trim().toLowerCase();
   if (normalized === "pending" || normalized === "processing" || normalized === "initiated") {
     return { label: t("creatorHome.txStatusPending"), tone: "warning" };
   }
@@ -122,7 +124,7 @@ export function CreatorHome() {
   const communityEntries = Object.entries(stats?.earningsBreakdown?.communityByCurrency ?? {}).filter(
     ([, amt]) => amt > 0,
   );
-  const recentTransactions: CreatorHomeTransaction[] =
+  const recentTransactions: CreatorHomeTransaction[] = (
     transactions && transactions.length > 0
       ? transactions
       : (supports ?? []).map((s) => ({
@@ -134,7 +136,8 @@ export function CreatorHome() {
           createdAt: s.createdAt,
           anonymous: s.anonymous,
           status: "successful",
-        }));
+        }))
+  ).slice(0, CREATOR_SPACE_RECENT_TRANSACTIONS_LIMIT);
 
   const breakdownEntries = (() => {
     const entries = [...(stats?.earningsBreakdown?.sources ?? [])];
@@ -477,7 +480,10 @@ export function CreatorHome() {
                   <Money
                     value={tx.amount}
                     currency={tx.currency}
-                    className="font-bold text-fg shrink-0"
+                    className={cn(
+                      "font-bold shrink-0",
+                      isSuccessfulTransactionStatus(tx.status) ? "text-fg" : "text-muted-fg",
+                    )}
                   />
                 </Card>
               );

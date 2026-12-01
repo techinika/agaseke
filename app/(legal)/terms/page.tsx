@@ -3,7 +3,7 @@ import { Metadata } from "next";
 import { baseUrl } from "@/lib/baseUrl";
 
 export const metadata: Metadata = {
-  title: "Terms of Service | Agaseke",
+  title: "Terms of Service",
   description:
     "Read our terms of service for using Agaseke. Understand the guidelines, rights, and responsibilities for creators and supporters on our platform.",
   keywords: [

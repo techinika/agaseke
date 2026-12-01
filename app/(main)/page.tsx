@@ -21,7 +21,9 @@ async function getFeaturedCreators() {
 }
 
 export const metadata: Metadata = {
-  title: "Agaseke | African Creator Community & Monetization Platform",
+  title: {
+    absolute: "Agaseke | African Creator Community & Monetization Platform",
+  },
   description:
     "Agaseke is the premier African creator economy platform. Build a private community, publish exclusive content, and earn from your biggest fans through subscriptions, tips, and digital sales — paid directly to Mobile Money or Bank.",
   keywords: [

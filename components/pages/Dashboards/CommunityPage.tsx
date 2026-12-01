@@ -36,6 +36,10 @@ import {
 import { formatCurrency } from "@/types/currency";
 import { resolveHistoricalCurrency } from "@/lib/money/historicalCurrency";
 import {
+  isSuccessfulOrUnsetStatus,
+  isSuccessfulTransactionStatus,
+} from "@/lib/payouts/earningsBreakdown";
+import {
   buildPriceMap,
   getPrice,
   parsePriceCurrency,
@@ -262,7 +266,7 @@ export default function CommunityPage() {
               d.type === "community" ||
               Boolean(d.communitySubscriptionId) ||
               Boolean(d.communityTierId);
-            const isSucceeded = d.status === "successful" || d.status === "success";
+            const isSucceeded = isSuccessfulTransactionStatus(d.status);
             if (!isCommunityTx || !isSucceeded) continue;
             const ref = String(d.ref || d.txRef || docSnap.id);
             txByRef.set(ref, { id: docSnap.id, ...d });
@@ -283,6 +287,7 @@ export default function CommunityPage() {
           for (const docSnap of incomeResult.value.docs) {
             const d = docSnap.data();
             if (d.reason !== "community_subscription") continue;
+            if (!isSuccessfulOrUnsetStatus(d.status)) continue;
             const ref = String(d.txRef || docSnap.id);
             const tx = txByRef.get(ref);
             const sub =

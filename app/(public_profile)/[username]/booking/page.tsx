@@ -1,12 +1,13 @@
 export const revalidate = 300;
 
- 
+import { cache } from "react";
+import { notFound } from "next/navigation";
 import { adminDb } from "@/db/firebaseAdmin";
 import { Metadata } from "next";
 import { baseUrl } from "@/lib/baseUrl";
 import BookingPage from "@/components/pages/public/BookingPage";
 
-async function getCreatorData(username: string) {
+const getCreatorData = cache(async (username: string) => {
   try {
     // 1. Try direct lookup by document ID (handle)
     const snap = await adminDb.collection("creators").doc(username).get();
@@ -21,13 +22,21 @@ async function getCreatorData(username: string) {
     if (!profileQuery.empty) {
       const profile = profileQuery.docs[0].data();
       if (profile?.uid) {
-        const byUid = await adminDb.collection("creators").where("uid", "==", profile.uid).limit(1).get();
+        const byUid = await adminDb
+          .collection("creators")
+          .where("uid", "==", profile.uid)
+          .limit(1)
+          .get();
         if (!byUid.empty) return byUid.docs[0].data();
       }
     }
 
     // 3. Fallback: try treating the param as a raw uid
-    const raw = await adminDb.collection("creators").where("uid", "==", username).limit(1).get();
+    const raw = await adminDb
+      .collection("creators")
+      .where("uid", "==", username)
+      .limit(1)
+      .get();
     if (!raw.empty) return raw.docs[0].data();
 
     return null;
@@ -35,7 +44,7 @@ async function getCreatorData(username: string) {
     console.error("Error fetching creator data:", error);
     return null;
   }
-}
+});
 
 export async function generateMetadata({
   params,
@@ -44,26 +53,29 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { username } = await params;
   const creator = await getCreatorData(username);
-  const displayName = creator?.name || username;
 
   if (!creator) {
-    return { title: "Booking | Not Found | Agaseke", robots: { index: false } };
+    return { title: "Booking Not Found", robots: { index: false, follow: false } };
   }
 
+  const displayName = creator.name || username;
+  const bookingEnabled = creator.bookingEnabled !== false;
+  const image = creator.profilePicture || `${baseUrl}/agaseke.png`;
+
   return {
-    title: `Book a Meeting | ${displayName} | Agaseke`,
-    description: `Schedule a meeting with ${displayName} on Agaseke.`,
+    title: `Book a Meeting with ${displayName}`,
+    description: `Schedule a 1-on-1 meeting or session with ${displayName} on Agaseke.`,
     alternates: { canonical: `/${username}/booking` },
     openGraph: {
-      title: `Book a Meeting | ${displayName}`,
-      description: `Schedule a meeting with ${displayName}.`,
+      title: `Book a Meeting | ${displayName} | Agaseke`,
+      description: `Schedule a 1-on-1 meeting or session with ${displayName}.`,
       url: `${baseUrl}/${username}/booking`,
       siteName: "Agaseke",
       images: [
         {
-          url: creator.profilePicture || `${baseUrl}/agaseke.png`,
-          width: 400,
-          height: 400,
+          url: image,
+          width: 1200,
+          height: 630,
           alt: displayName,
         },
       ],
@@ -71,17 +83,23 @@ export async function generateMetadata({
     },
     twitter: {
       card: "summary_large_image",
-      title: `Book a Meeting | ${displayName}`,
-      description: `Schedule a meeting with ${displayName}.`,
-      images: [creator.profilePicture || `${baseUrl}/agaseke.png`],
+      title: `Book a Meeting | ${displayName} | Agaseke`,
+      description: `Schedule a 1-on-1 meeting or session with ${displayName}.`,
+      images: [image],
     },
-    robots: { index: true, follow: true },
+    robots: bookingEnabled
+      ? { index: true, follow: true }
+      : { index: false, follow: true },
   };
 }
 
 async function page({ params }: { params: Promise<{ username: string }> }) {
   const { username } = await params;
-  const creator = JSON.parse(JSON.stringify(await getCreatorData(username)));
+  const rawCreator = await getCreatorData(username);
+  if (!rawCreator) {
+    notFound();
+  }
+  const creator = JSON.parse(JSON.stringify(rawCreator));
   return <BookingPage username={username} creator={creator} />;
 }
 

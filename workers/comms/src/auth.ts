@@ -54,7 +54,7 @@ async function verifyWithFirebaseREST(
   idToken: string,
   apiKey: string,
   origin: string | null,
-): Promise<{ uid: string; email: string | null } | Response> {
+): Promise<{ uid: string; email: string | null; isAdmin: boolean } | Response> {
   try {
     const url = `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${apiKey}`;
     
@@ -83,7 +83,7 @@ async function verifyWithFirebaseREST(
     if (!data.users?.[0]) return unauthorized(origin, "No user payload returned");
 
     const user = data.users[0];
-    return { uid: user.localId, email: user.email || null };
+    return { uid: user.localId, email: user.email || null, isAdmin: false };
   } catch (err) {
     return unauthorized(origin, "Firebase REST network error", err);
   }
@@ -93,7 +93,7 @@ async function verifyWithJose(
   idToken: string,
   projectId: string,
   origin: string | null,
-): Promise<{ uid: string; email: string | null } | Response> {
+): Promise<{ uid: string; email: string | null; isAdmin: boolean } | Response> {
   try {
     const header = decodeProtectedHeader(idToken);
   } catch (e) {
@@ -106,7 +106,11 @@ async function verifyWithJose(
       audience: projectId,
     });
     
-    return { uid: payload.sub as string, email: (payload.email as string) || null };
+    return {
+      uid: payload.sub as string,
+      email: (payload.email as string) || null,
+      isAdmin: payload.admin === true || payload.isAdmin === true,
+    };
   } catch (err: any) {
     return unauthorized(origin, `Jose verification failed: ${err.message}`, err);
   }
@@ -116,7 +120,7 @@ export async function requireAuth(
   request: Request,
   apiKey: string,
   projectId: string,
-): Promise<{ uid: string; email: string | null } | Response> {
+): Promise<{ uid: string; email: string | null; isAdmin: boolean } | Response> {
   const origin = request.headers.get("origin");
 
   const authHeader = request.headers.get("authorization");

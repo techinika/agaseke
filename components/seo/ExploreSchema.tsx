@@ -1,5 +1,6 @@
 import { getBreadcrumbSchema, getOrganizationSchema } from "@/lib/schemas";
 import { baseUrl } from "@/lib/baseUrl";
+import { safeJsonLd } from "@/lib/safeJsonLd";
 
 export default function ExploreSchema() {
   const breadcrumbs = getBreadcrumbSchema([
@@ -27,11 +28,11 @@ export default function ExploreSchema() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbs) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(breadcrumbs) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(collectionPage) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(collectionPage) }}
       />
     </>
   );

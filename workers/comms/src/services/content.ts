@@ -123,7 +123,7 @@ export const contentNew: EmailService = {
         body: `${coverHtml}${privateBanner}<div class="agaseke-article-newsletter">${newsletterBody}</div>`,
         ctaText: contentSlug ? "Read Article on Web" : "Open Community Page",
         ctaUrl,
-        footerNote: `Newsletter by ${safeBrand} · You received this because you support ${safeBrand}.`,
+        footerNote: `Newsletter by ${safeBrand} · You are receiving this email because you supported ${safeBrand}.`,
       };
     }
 
@@ -138,7 +138,7 @@ export const contentNew: EmailService = {
       body: `${isPrivate ? `<p style="color:#6d28d9;font-weight:600;margin:0 0 12px;">Exclusive for supporters</p>` : ""}${postBodyHtml}`,
       ctaText: "Open Community Page",
       ctaUrl,
-      footerNote: `From ${safeBrand} · You received this because you support ${safeBrand}.`,
+      footerNote: `From ${safeBrand} · You are receiving this email because you supported ${safeBrand}.`,
     };
   },
 };

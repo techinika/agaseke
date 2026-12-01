@@ -43,6 +43,7 @@ export interface Env {
   AWS_REGION?: string;
   ADMIN_EMAIL?: string;
   INTERNAL_AUTH_SECRET: string;
+  COMMS_WEBHOOK_SECRET?: string;
   AGASEKE_EMAIL_QUEUE: Queue<EmailQueueMessage>;
 }
 

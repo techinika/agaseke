@@ -2,7 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { countUniqueSupporters } from "@/features/creator-page/supporterCount";
 import { CreatorHeader } from "@/features/creator-page/components/CreatorHeader";
-import { computeEarningsBreakdown } from "@/lib/payouts/earningsBreakdown";
+import {
+  computeEarningsBreakdown,
+  isSuccessfulOrUnsetStatus,
+  isSuccessfulTransactionStatus,
+} from "@/lib/payouts/earningsBreakdown";
 import { buildRecentTransactions } from "@/features/creator-home/api";
 import * as useCreatorHomeModule from "@/features/creator-home/hooks/useCreatorHome";
 import { CreatorHome } from "@/features/creator-home/CreatorHome";
@@ -192,7 +196,7 @@ describe("white-label creator emails & full-article newsletters", () => {
       renderEmailText: (
         body: string,
         appUrl: string,
-        options?: { whiteLabel?: boolean },
+        options?: { whiteLabel?: boolean; footerNote?: string },
       ) => string;
     };
 
@@ -252,14 +256,23 @@ describe("white-label creator emails & full-article newsletters", () => {
     const fullHtml = renderEmailHtml(tpl, "https://agaseke.me", "https://assets.agaseke.me");
     expect(fullHtml).toContain("https://assets.agaseke.me/aline/avatar.png");
     expect(fullHtml).toContain("Aline Studio");
+    expect(fullHtml).toContain(
+      "You are receiving this email because you supported Aline Studio.",
+    );
     expect(fullHtml).toContain("Sent via Agaseke");
     expect(fullHtml).not.toContain("All rights reserved.");
 
-    const plainText = renderEmailText(tpl.body, "https://agaseke.me", { whiteLabel: true });
-    expect(plainText).toContain("---\nSent via Agaseke");
+    const plainText = renderEmailText(tpl.body, "https://agaseke.me", {
+      whiteLabel: true,
+      footerNote: tpl.footerNote,
+    });
+    expect(plainText).toContain(
+      "You are receiving this email because you supported Aline Studio.",
+    );
+    expect(plainText).toContain("Sent via Agaseke");
   });
 
-  it("sends custom supporter thank-you emails and creator broadcasts via @comms.agaseke.me", async () => {
+  it("sends custom supporter thank-you emails, gatherings, and creator broadcasts via @comms.agaseke.me with recipient disclosure", async () => {
     const supportPath = new URL(
       "../../workers/comms/src/services/support.ts",
       import.meta.url,
@@ -268,12 +281,26 @@ describe("white-label creator emails & full-article newsletters", () => {
       "../../workers/comms/src/services/broadcast.ts",
       import.meta.url,
     ).pathname;
+    const gatheringPath = new URL(
+      "../../workers/comms/src/services/gathering.ts",
+      import.meta.url,
+    ).pathname;
+    const storePath = new URL(
+      "../../workers/comms/src/services/store.ts",
+      import.meta.url,
+    ).pathname;
 
     const { supportThankYou } = (await import(supportPath)) as {
       supportThankYou: WorkerEmailServiceLike;
     };
     const { broadcast } = (await import(broadcastPath)) as {
       broadcast: WorkerEmailServiceLike;
+    };
+    const { gatheringCreated } = (await import(gatheringPath)) as {
+      gatheringCreated: WorkerEmailServiceLike;
+    };
+    const { storeOrder } = (await import(storePath)) as {
+      storeOrder: WorkerEmailServiceLike;
     };
 
     const thankYouSender = await supportThankYou.resolveSender?.(
@@ -304,12 +331,63 @@ describe("white-label creator emails & full-article newsletters", () => {
     expect(thankYouTpl.brandLogoUrl).toBe("https://assets.agaseke.me/aline/logo.png");
     expect(thankYouTpl.body).toContain("Murakoze [NAME]! Your support keeps us creating.");
     expect(thankYouTpl.body).toContain("5,000 RWF");
+    expect(thankYouTpl.footerNote).toBe(
+      "You are receiving this email because you supported Aline Creative.",
+    );
 
     const creatorBroadcastSender = await broadcast.resolveSender?.(
       { creatorHandle: "aline", emailBrandName: "Aline Creative" },
       {},
     );
     expect(creatorBroadcastSender).toBe("Aline Creative <aline@comms.agaseke.me>");
+
+    const creatorBroadcastTpl = await broadcast.buildTemplateData(
+      {
+        creatorHandle: "aline",
+        emailBrandName: "Aline Creative",
+        subject: "Studio Update",
+        message: "Hello supporters!",
+      },
+      {},
+    );
+    expect(creatorBroadcastTpl.footerNote).toContain(
+      "You are receiving this email because you supported Aline Creative.",
+    );
+
+    const gatheringTpl = await gatheringCreated.buildTemplateData(
+      {
+        creatorHandle: "aline",
+        creatorName: "Aline Creative",
+        emailBrandName: "Aline Creative",
+        gatheringId: "g1",
+        gatheringTitle: "Open Studio",
+        gatheringDate: "2026-12-10",
+        gatheringTime: "18:00",
+        gatheringLocation: "Kigali",
+        appUrl: "https://agaseke.me",
+      },
+      { APP_URL: "https://agaseke.me" },
+    );
+    expect(gatheringTpl.footerNote).toContain(
+      "You are receiving this email because you supported Aline Creative.",
+    );
+
+    const storeTpl = await storeOrder.buildTemplateData(
+      {
+        creatorHandle: "aline",
+        creatorName: "Aline Creative",
+        emailBrandName: "Aline Creative",
+        buyerName: "Eric",
+        orderId: "ord-1",
+        total: 15000,
+        currency: "RWF",
+        appUrl: "https://agaseke.me",
+      },
+      { APP_URL: "https://agaseke.me" },
+    );
+    expect(storeTpl.footerNote).toBe(
+      "You are receiving this email because you placed an order with Aline Creative.",
+    );
 
     const adminBroadcastSender = await broadcast.resolveSender?.(
       { senderName: "Agaseke Team" },
@@ -635,5 +713,174 @@ describe("community earnings breakdown & multi-type recent transactions", () => 
     expect(screen.getByText("Eric")).toBeInTheDocument();
     expect(screen.getByText("Store")).toBeInTheDocument();
     expect(screen.getByText("Pending")).toBeInTheDocument();
+  });
+
+  it("excludes pending, failed, cancelled, reversed, and unset-status transactions from earnings", () => {
+    const breakdown = computeEarningsBreakdown({
+      incomeDocs: [
+        {
+          id: "inc-store",
+          reason: "product_sale",
+          amount: 9000,
+          currency: "RWF",
+          txRef: "tx-store-ok",
+        },
+        {
+          id: "inc-gath",
+          reason: "gathering_ticket",
+          amount: 7200,
+          currency: "RWF",
+          txRef: "tx-gath-ok",
+        },
+        {
+          id: "inc-book",
+          reason: "booking_payment",
+          amount: 18000,
+          currency: "RWF",
+          txRef: "tx-book-ok",
+        },
+        {
+          id: "inc-reversed",
+          reason: "support",
+          amount: 50000,
+          currency: "RWF",
+          status: "reversed",
+          txRef: "tx-rev-1",
+        },
+        {
+          id: "inc-linked-failed",
+          reason: "support",
+          amount: 40000,
+          currency: "RWF",
+          txRef: "tx-linked-fail",
+        },
+      ],
+      transactionDocs: [
+        {
+          id: "tx-linked-fail",
+          ref: "tx-linked-fail",
+          type: "support",
+          status: "failed",
+          creatorEarnings: 40000,
+          currency: "RWF",
+        },
+        {
+          id: "tx-pending",
+          ref: "tx-pending",
+          type: "support",
+          status: "pending",
+          creatorEarnings: 12000,
+          currency: "RWF",
+        },
+        {
+          id: "tx-cancelled",
+          ref: "tx-cancelled",
+          type: "store",
+          status: "cancelled",
+          creatorEarnings: 15000,
+          currency: "RWF",
+        },
+        {
+          id: "tx-no-status",
+          ref: "tx-no-status",
+          type: "support",
+          creatorEarnings: 8000,
+          currency: "RWF",
+        },
+      ],
+    });
+
+    expect(breakdown.bySource.store).toEqual({ RWF: 9000 });
+    expect(breakdown.bySource.gathering).toEqual({ RWF: 7200 });
+    expect(breakdown.bySource.booking).toEqual({ RWF: 18000 });
+    expect(breakdown.bySource.support).toEqual({});
+
+    expect(isSuccessfulTransactionStatus("successful")).toBe(true);
+    expect(isSuccessfulTransactionStatus("paid")).toBe(true);
+    expect(isSuccessfulTransactionStatus("completed")).toBe(true);
+    expect(isSuccessfulTransactionStatus("pending")).toBe(false);
+    expect(isSuccessfulTransactionStatus("failed")).toBe(false);
+    expect(isSuccessfulTransactionStatus(undefined)).toBe(false);
+
+    expect(isSuccessfulOrUnsetStatus(undefined)).toBe(true);
+    expect(isSuccessfulOrUnsetStatus("completed")).toBe(true);
+    expect(isSuccessfulOrUnsetStatus("cancelled")).toBe(false);
+    expect(isSuccessfulOrUnsetStatus("pending")).toBe(false);
+  });
+
+  it("caps recent transactions on creator space to the 10 most recent items", () => {
+    const manyTransactions = Array.from({ length: 14 }, (_, i) => ({
+      id: `tx-${i + 1}`,
+      ref: `tx-${i + 1}`,
+      type: "support",
+      supporterName: `Supporter ${i + 1}`,
+      amount: 1000 * (i + 1),
+      currency: "RWF",
+      status: i % 3 === 0 ? "pending" : "successful",
+      createdAt: new Date(Date.UTC(2026, 10, i + 1)).toISOString(),
+    }));
+
+    const capped = buildRecentTransactions({
+      transactionDocs: manyTransactions,
+      supportDocs: [],
+      limitCount: 25,
+    });
+    expect(capped).toHaveLength(10);
+    expect(capped[0].id).toBe("tx-14");
+    expect(capped[9].id).toBe("tx-5");
+
+    const missingStatus = buildRecentTransactions({
+      transactionDocs: [
+        {
+          id: "tx-unset",
+          ref: "tx-unset",
+          type: "support",
+          supporterName: "No Status",
+          amount: 2000,
+          currency: "RWF",
+          createdAt: "2026-11-29T10:00:00.000Z",
+        },
+      ],
+      supportDocs: [],
+    });
+    expect(missingStatus[0].status).toBe("pending");
+
+    vi.spyOn(useCreatorHomeModule, "useCreatorHome").mockReturnValue({
+      creator: {
+        uid: "u1",
+        handle: "aline",
+        name: "Aline Creator",
+        verified: true,
+        currency: "RWF",
+        location: "Rwanda",
+      } as Creator,
+      stats: {
+        currency: "RWF",
+        pending: 0,
+        totalEarnings: 0,
+        supporters: 14,
+        hasPayout: false,
+        perCurrencyBalances: [{ currency: "RWF", earnings: 0, pending: 0, threshold: 10000 }],
+      },
+      supports: [],
+      transactions: Array.from({ length: 14 }, (_, i) => ({
+        id: `row-${i + 1}`,
+        type: "support" as const,
+        name: `SupporterRow ${i + 1}`,
+        amount: 1000,
+        currency: "RWF",
+        status: "successful",
+        createdAt: new Date().toISOString(),
+      })),
+      loading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    render(<CreatorHome />);
+    expect(screen.getByText("SupporterRow 1")).toBeInTheDocument();
+    expect(screen.getByText("SupporterRow 10")).toBeInTheDocument();
+    expect(screen.queryByText("SupporterRow 11")).not.toBeInTheDocument();
+    expect(screen.queryByText("SupporterRow 14")).not.toBeInTheDocument();
   });
 });

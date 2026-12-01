@@ -324,7 +324,7 @@ export default {
           method: request.method,
           error: err instanceof Error ? err.message : String(err),
         }).catch((logErr) => { console.error("Failed to log activity", logErr); });
-        return json({ error: message }, 500, origin);
+        return json({ error: "Internal server error" }, 500, origin);
       }
     } finally {
       drainPending(ctx);

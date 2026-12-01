@@ -49,6 +49,7 @@ import {
 } from "@/lib/payouts/currency";
 import { PAYMENT_RAIL_PROVIDER_LIST } from "@/lib/money";
 import { resolveHistoricalCurrency } from "@/lib/money/historicalCurrency";
+import { isSuccessfulTransactionStatus } from "@/lib/payouts/earningsBreakdown";
 import {
   filterPendingVerificationQueue,
   normalizeVerificationRequest,
@@ -432,7 +433,7 @@ export default function AdminDashboard() {
       let pendingCount = 0;
 
       allTransactions.forEach((tx: any) => {
-        if (tx.status === "successful" || tx.status === "success") {
+        if (isSuccessfulTransactionStatus(tx.status)) {
           const code = currencyCodeOf(tx);
           transactionsByCurrency[code] =
             (transactionsByCurrency[code] || 0) + (Number(tx.amount) || 0);

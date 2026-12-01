@@ -117,6 +117,22 @@ export function sanitizeEmailUrl(
   }
 }
 
+export function sanitizeCalendarUrl(rawUrl: unknown): string | null {
+  if (typeof rawUrl !== "string") return null;
+  const trimmed = decodeBasicEntities(rawUrl)
+    .replace(/[\u0000-\u001F\u007F]+/g, "")
+    .trim();
+  if (!trimmed) return null;
+  if (/^data:text\/calendar(?:;[^,]*)?,/i.test(trimmed)) {
+    return trimmed;
+  }
+  return sanitizeEmailUrl(trimmed);
+}
+
+export function stripHeaderNewlines(value: string): string {
+  return value.replace(/[\r\n\u0000-\u001F\u007F]+/g, " ").trim();
+}
+
 function parseAttributes(rawAttrs: string): Record<string, string> {
   const attrs: Record<string, string> = {};
   const attrRegex =

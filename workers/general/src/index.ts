@@ -3,7 +3,7 @@ import { corsHeaders } from "./cors";
 import { handleHealthRequest } from "./health";
 import { encrypt, decrypt, isEncrypted } from "./encryption";
 import { logError } from "./logger";
-import { firestorePost } from "./firestore";
+import { firestoreGetDoc, firestorePost } from "./firestore";
 import { checkRateLimit } from "./rateLimit";
 import { drainPending, flushPending } from "./audit";
 import type { Env, QueueJob } from "./types";
@@ -25,7 +25,12 @@ function getClientIp(request: Request): string {
     "unknown";
 }
 
-function isRateLimited(request: Request, maxRequests = 30, windowMs = 60000): Response | null {
+function isRateLimited(
+  request: Request,
+  maxRequests = 30,
+  windowMs = 60000,
+  origin?: string | null,
+): Response | null {
   const ip = getClientIp(request);
   const path = new URL(request.url).pathname;
   const result = checkRateLimit(`${ip}:${path}`, maxRequests, windowMs);
@@ -35,6 +40,7 @@ function isRateLimited(request: Request, maxRequests = 30, windowMs = 60000): Re
       headers: {
         "content-type": "application/json",
         "retry-after": String(Math.ceil((result.resetAt - Date.now()) / 1000)),
+        ...corsHeaders(origin || null),
       },
     });
   }
@@ -47,8 +53,26 @@ function isInternalAuth(request: Request, secret: string): boolean {
   const enc = new TextEncoder();
   const a = enc.encode(internal);
   const b = enc.encode(secret);
-  if (a.byteLength !== b.byteLength) return false;
-  return a.every((byte, i) => byte === b[i]);
+  const len = Math.max(a.byteLength, b.byteLength);
+  let diff = a.byteLength ^ b.byteLength;
+  for (let i = 0; i < len; i++) {
+    const ba = i < a.byteLength ? a[i] : 0;
+    const bb = i < b.byteLength ? b[i] : 0;
+    diff |= ba ^ bb;
+  }
+  return diff === 0;
+}
+
+const VALID_LOG_LEVELS = new Set(["info", "warn", "warning", "error", "success"]);
+
+function sanitizeNotificationLink(rawLink: unknown): string | undefined {
+  if (typeof rawLink !== "string") return undefined;
+  const trimmed = rawLink.trim();
+  if (!trimmed) return undefined;
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || /[\u0000-\u001F\u007F\\]/.test(trimmed)) {
+    return undefined;
+  }
+  return trimmed.slice(0, 300);
 }
 
 export default {
@@ -68,7 +92,7 @@ export default {
         }
 
         if (path === "/api/general/encrypt" && request.method === "POST") {
-          const limited = isRateLimited(request, 30, 60000);
+          const limited = isRateLimited(request, 30, 60000, origin);
           if (limited) return limited;
 
           if (!isInternalAuth(request, env.INTERNAL_AUTH_SECRET)) {
@@ -86,7 +110,7 @@ export default {
         }
 
         if (path === "/api/general/decrypt" && request.method === "POST") {
-          const limited = isRateLimited(request, 30, 60000);
+          const limited = isRateLimited(request, 30, 60000, origin);
           if (limited) return limited;
 
           if (!isInternalAuth(request, env.INTERNAL_AUTH_SECRET)) {
@@ -103,7 +127,7 @@ export default {
         }
 
         if (path === "/api/general/is-encrypted" && request.method === "POST") {
-          const limited = isRateLimited(request, 30, 60000);
+          const limited = isRateLimited(request, 30, 60000, origin);
           if (limited) return limited;
 
           const { text } = (await request.json()) as { text: string };
@@ -115,58 +139,129 @@ export default {
         }
 
         if (path === "/api/general/log-error" && request.method === "POST") {
-          const limited = isRateLimited(request, 10, 60000);
+          const limited = isRateLimited(request, 10, 60000, origin);
           if (limited) return limited;
 
           const body = (await request.json()) as {
-            level?: string;
-            category?: string;
-            message?: string;
-            metadata?: Record<string, unknown>;
+            level?: unknown;
+            category?: unknown;
+            message?: unknown;
+            metadata?: unknown;
           };
 
           if (!body.message || typeof body.message !== "string") {
             return json({ error: "message is required" }, 400, origin);
           }
 
+          const level =
+            typeof body.level === "string" && VALID_LOG_LEVELS.has(body.level.toLowerCase())
+              ? body.level.toLowerCase()
+              : "error";
+          const category =
+            typeof body.category === "string" && body.category.trim()
+              ? body.category.trim().slice(0, 50)
+              : "client";
+          const message = body.message.trim().slice(0, 2000);
+          let metadata: Record<string, unknown> | undefined;
+          if (body.metadata && typeof body.metadata === "object" && !Array.isArray(body.metadata)) {
+            const serialized = JSON.stringify(body.metadata);
+            if (serialized.length <= 16_384) {
+              metadata = body.metadata as Record<string, unknown>;
+            }
+          }
+
           await env.AGASEKE_LOG_QUEUE.send({
             kind: "log",
-            level: body.level || "error",
-            category: body.category || "client",
-            message: body.message,
-            metadata: body.metadata,
+            level,
+            category,
+            message,
+            metadata,
           });
           return json({ success: true, queued: true }, 200, origin);
         }
 
         if (path === "/api/general/notification" && request.method === "POST") {
-          const limited = isRateLimited(request, 20, 60000);
+          const limited = isRateLimited(request, 20, 60000, origin);
           if (limited) return limited;
 
-          const auth = await requireAuth(request, env.FIREBASE_API_KEY, env.FIREBASE_PROJECT_ID);
-          if (auth instanceof Response) return auth;
+          const internal = isInternalAuth(request, env.INTERNAL_AUTH_SECRET);
+          let callerUid = "internal";
+          if (!internal) {
+            const auth = await requireAuth(request, env.FIREBASE_API_KEY, env.FIREBASE_PROJECT_ID);
+            if (auth instanceof Response) return auth;
+            callerUid = auth.uid;
+          }
 
           const body = (await request.json()) as {
-            userId: string;
-            type: string;
-            title: string;
-            message: string;
-            link?: string;
+            userId?: unknown;
+            type?: unknown;
+            title?: unknown;
+            message?: unknown;
+            link?: unknown;
+            actorName?: unknown;
+            actorId?: unknown;
             metadata?: Record<string, unknown>;
           };
 
-          if (!body.userId || !body.type || !body.title || !body.message) {
+          if (
+            typeof body.userId !== "string" ||
+            !body.userId.trim() ||
+            typeof body.type !== "string" ||
+            !body.type.trim() ||
+            typeof body.title !== "string" ||
+            !body.title.trim() ||
+            typeof body.message !== "string" ||
+            !body.message.trim()
+          ) {
             return json({ error: "userId, type, title, and message are required" }, 400, origin);
+          }
+
+          const targetUserId = body.userId.trim();
+          const notifType = body.type.trim();
+          const safeLink = sanitizeNotificationLink(body.link);
+
+          if (!internal) {
+            // Browser callers may only trigger "new_like" notifications for real posts
+            // owned by targetUserId and cannot target themselves or forge system alerts.
+            if (notifType !== "new_like") {
+              return json({ error: "Insufficient permissions" }, 403, origin);
+            }
+            if (targetUserId === callerUid) {
+              return json({ error: "Cannot notify yourself" }, 400, origin);
+            }
+            const postId =
+              body.metadata && typeof body.metadata.postId === "string"
+                ? body.metadata.postId.trim()
+                : "";
+            if (!postId) {
+              return json({ error: "metadata.postId is required" }, 400, origin);
+            }
+            const postDoc = await firestoreGetDoc(env, "creatorContent", postId);
+            const postFields = (postDoc?.fields || {}) as Record<
+              string,
+              { stringValue?: string }
+            >;
+            const ownerUid =
+              postFields.creatorUid?.stringValue ||
+              postFields.uid?.stringValue ||
+              postFields.creatorId?.stringValue ||
+              "";
+            if (!postDoc || (ownerUid && ownerUid !== targetUserId)) {
+              return json({ error: "Target content not found" }, 403, origin);
+            }
           }
 
           await env.AGASEKE_LOG_QUEUE.send({
             kind: "notification",
-            userId: body.userId,
-            type: body.type,
-            title: body.title,
-            message: body.message,
-            link: body.link,
-            metadata: body.metadata,
+            userId: targetUserId,
+            type: notifType.slice(0, 64),
+            title: body.title.trim().slice(0, 200),
+            message: body.message.trim().slice(0, 1000),
+            link: safeLink,
+            metadata:
+              body.metadata && typeof body.metadata === "object" && !Array.isArray(body.metadata)
+                ? { ...body.metadata, ...(internal ? {} : { actorId: callerUid }) }
+                : undefined,
           });
           return json({ success: true, queued: true }, 200, origin);
         }

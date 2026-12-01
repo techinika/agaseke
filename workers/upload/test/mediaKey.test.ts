@@ -30,6 +30,8 @@ describe("media key validation", () => {
   });
 });
 
+import { getStoragePath } from "../src/types";
+
 describe("storedAssetVisibility", () => {
   it("classifies public URLs and private keys", () => {
     expect(storedAssetVisibility("https://assets.agaseke.me/a.png")).toBe(
@@ -43,5 +45,21 @@ describe("storedAssetVisibility", () => {
     expect(storedAssetVisibility("")).toBeNull();
     expect(storedAssetVisibility(null)).toBeNull();
     expect(storedAssetVisibility("ftp://assets.agaseke.me/a.png")).toBeNull();
+  });
+});
+
+describe("getStoragePath traversal protection", () => {
+  it("sanitizes path traversal attempts across handle, subType, country, and filename", () => {
+    const key = getStoragePath(
+      "post_document",
+      "../../etc/passwd",
+      "../admin",
+      "../../rw",
+      "../../evil.pdf",
+    );
+    expect(key.startsWith("agaseke/documents/")).toBe(true);
+    expect(isValidPrivateKey(key)).toBe(true);
+    expect(key).not.toContain("..");
+    expect(key).not.toContain("\\");
   });
 });

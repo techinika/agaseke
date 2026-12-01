@@ -1,15 +1,17 @@
 import ChangelogPage from "@/components/pages/ChangelogPage";
 import { Metadata } from "next";
+import { baseUrl } from "@/lib/baseUrl";
 
 export const metadata: Metadata = {
-  title: "Changelog | Agaseke",
+  title: "Changelog",
   description:
     "Track Agaseke's progress. See current features and what's coming next.",
+  alternates: { canonical: "/changelog" },
   openGraph: {
     title: "Changelog | Agaseke",
     description:
       "Track Agaseke's progress. See current features and what's coming next.",
-    url: process.env.NEXT_PUBLIC_BASE_URL || "https://agaseke.me/changelog",
+    url: `${baseUrl}/changelog`,
     siteName: "Agaseke",
     images: [
       {

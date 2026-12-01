@@ -1,13 +1,19 @@
 export const revalidate = 300;
 
 import { cache } from "react";
+import { notFound } from "next/navigation";
 import CreatorPage from "@/features/creator-page/CreatorPage";
-import CreatorSchema from "@/components/seo/CreatorSchma";
-import type { CreatorPageCreator } from "@/features/creator-page/types";
+import CreatorSchema from "@/components/seo/CreatorSchema";
+import type {
+  CreatorPageCreator,
+  CreatorPageHighlight,
+} from "@/features/creator-page/types";
 import { countUniqueSupporters } from "@/features/creator-page/supporterCount";
 import { adminDb, admin } from "@/db/firebaseAdmin";
 import { Metadata } from "next";
 import { baseUrl } from "@/lib/baseUrl";
+import { isGatedVisibility } from "@/lib/contentAccess";
+import { clampDescription } from "@/lib/seo";
 import { BRAND_THEME_COLOR } from "@/lib/theme";
 
 const getCreatorData = cache(async (username: string) => {
@@ -29,7 +35,11 @@ const getCreatorData = cache(async (username: string) => {
         level: "error",
         category: "system",
         message: `Public profile: Failed to fetch creator data for "${username}"`,
-        metadata: { username, error: error instanceof Error ? error.message : String(error), stack: error instanceof Error ? error.stack?.slice(0, 2000) : "" },
+        metadata: {
+          username,
+          error: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack?.slice(0, 2000) : "",
+        },
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
       });
     } catch (logError) {
@@ -50,6 +60,7 @@ async function getPublicProfileData(username: string) {
   const { creator, profile } = data;
   const creatorId = creator.uid as string;
   const handle = (creator.handle as string) || username;
+  const ownerIds = handle !== creatorId ? [handle, creatorId] : [handle];
 
   const safe = async <T,>(fn: () => Promise<T>, fallback: T): Promise<T> => {
     try {
@@ -60,7 +71,16 @@ async function getPublicProfileData(username: string) {
     }
   };
 
-  const [partnersSnap, postsSnap, referralSnap, supportedSnap, subsSnap] = await Promise.all([
+  const [
+    partnersSnap,
+    postsSnap,
+    referralSnap,
+    supportedSnap,
+    subsSnap,
+    storeSnap,
+    gatheringsSnap,
+    giveawaysSnap,
+  ] = await Promise.all([
     safe(
       () =>
         adminDb
@@ -74,9 +94,9 @@ async function getPublicProfileData(username: string) {
       () =>
         adminDb
           .collection("creatorContent")
-          .where("creatorId", "in", [handle, creatorId])
+          .where("creatorId", "in", ownerIds)
           .where("isPrivate", "==", false)
-          .limit(10)
+          .limit(12)
           .get(),
       null,
     ),
@@ -94,7 +114,7 @@ async function getPublicProfileData(username: string) {
       () =>
         adminDb
           .collection("supportedCreators")
-          .where("creatorId", "in", handle !== creatorId ? [handle, creatorId] : [handle])
+          .where("creatorId", "in", ownerIds)
           .get(),
       null,
     ),
@@ -106,6 +126,41 @@ async function getPublicProfileData(username: string) {
           .get(),
       null,
     ),
+    creator.storeEnabled === true && creator.storePublic !== false
+      ? safe(
+          () =>
+            adminDb
+              .collection("storeProducts")
+              .where("creatorId", "in", ownerIds)
+              .where("active", "==", true)
+              .limit(4)
+              .get(),
+          null,
+        )
+      : Promise.resolve(null),
+    creator.gatheringsEnabled === true
+      ? safe(
+          () =>
+            adminDb
+              .collection("creatorGatherings")
+              .where("creatorId", "in", ownerIds)
+              .where("status", "==", "Upcoming")
+              .limit(3)
+              .get(),
+          null,
+        )
+      : Promise.resolve(null),
+    creator.giveawayEnabled === true
+      ? safe(
+          () =>
+            adminDb
+              .collection("giveaways")
+              .where("creatorId", "in", ownerIds)
+              .limit(3)
+              .get(),
+          null,
+        )
+      : Promise.resolve(null),
   ]);
 
   const supporterCount = countUniqueSupporters({
@@ -128,6 +183,10 @@ async function getPublicProfileData(username: string) {
     : [];
   const rawPosts = postsSnap?.docs
     ? postsSnap.docs
+        .filter((d) => {
+          const post = d.data();
+          return post.status !== "draft" && !isGatedVisibility(post);
+        })
         .map((d) => {
           const post = d.data();
           return {
@@ -139,7 +198,6 @@ async function getPublicProfileData(username: string) {
             publishedAt: post.publishedAt?.toDate?.()?.toISOString() ?? null,
           };
         })
-        .filter((p) => p.status !== "draft")
     : [];
   const publicPosts = rawPosts
     .sort(
@@ -152,6 +210,27 @@ async function getPublicProfileData(username: string) {
     ? (referralSnap.data()?.uid as string) || null
     : null;
 
+  const highlights: CreatorPageHighlight[] = [
+    ...(storeSnap?.docs ?? []).map((doc) => ({
+      id: doc.id,
+      title: String(doc.data().name || "Store item"),
+      href: `/${handle}/store/${doc.id}`,
+      kind: "store" as const,
+    })),
+    ...(gatheringsSnap?.docs ?? []).map((doc) => ({
+      id: doc.id,
+      title: String(doc.data().title || "Upcoming event"),
+      href: `/${handle}/gatherings/${doc.id}`,
+      kind: "gathering" as const,
+    })),
+    ...(giveawaysSnap?.docs ?? []).map((doc) => ({
+      id: doc.id,
+      title: String(doc.data().title || "Giveaway"),
+      href: `/${handle}/giveaways/${doc.id}`,
+      kind: "giveaway" as const,
+    })),
+  ];
+
   return {
     creator: serialize(creator),
     profile: serialize(profile),
@@ -159,6 +238,7 @@ async function getPublicProfileData(username: string) {
     publicPosts,
     referralId,
     supporterCount,
+    highlights,
   };
 }
 
@@ -172,32 +252,36 @@ export async function generateMetadata({
 
   if (!data) {
     return {
-      title: "Creator Not Found | Agaseke",
+      title: "Creator Not Found",
       description: "This creator profile could not be found.",
       robots: { index: false, follow: false },
-      alternates: { canonical: `/${username}` },
     };
   }
-  
+
   const { creator, profile } = data;
   const displayName = creator.name || username;
   const verified = creator.verified || false;
-  const bio = creator.bio || `Support ${displayName} on Agaseke.`;
+  const bio = clampDescription(
+    creator.bio,
+    `Support ${displayName} on Agaseke. Discover posts, store products, events, and community perks.`,
+  );
   const image = profile?.photoURL || creator.profilePicture || `${baseUrl}/agaseke.png`;
   const country = creator.country || "RW";
   const countryName = creator.countryName || (country === "RW" ? "Rwanda" : "");
   const creatorTwitter = creator.socials?.twitter || null;
 
   const keywords = [
-    displayName, username, "content creator",
-    "support creator", "Agaseke", "African content creator",
+    displayName,
+    username,
+    "content creator",
+    "support creator",
+    "Agaseke",
+    "African content creator",
     ...(countryName ? [countryName, `${countryName} creator`, `${countryName} influencer`] : []),
   ];
   if (verified) keywords.push("verified creator");
 
-  const title = verified
-    ? `${displayName} (@${username}) | Agaseke`
-    : `${displayName} (@${username}) | Agaseke`;
+  const title = `${displayName} (@${username})`;
 
   return {
     title,
@@ -208,7 +292,7 @@ export async function generateMetadata({
       canonical: `${baseUrl}/${username}`,
     },
     openGraph: {
-      title: `${displayName} (@${username})`,
+      title: `${title} | Agaseke`,
       description: bio,
       url: `${baseUrl}/${username}`,
       siteName: "Agaseke",
@@ -220,18 +304,18 @@ export async function generateMetadata({
           alt: `${displayName} on Agaseke`,
         },
       ],
-      locale: `en_${country}`,
+      locale: country === "RW" ? "en_RW" : "en_US",
       countryName: countryName || undefined,
       type: "profile",
-      username: username,
+      username,
     },
     twitter: {
       card: "summary_large_image",
-      title: `${displayName} (@${username})`,
+      title: `${title} | Agaseke`,
       description: bio,
       images: [image],
       site: "@Agaseke_support",
-      ...(creatorTwitter && { creator: `@${creatorTwitter.replace(/^@/, "")}` }),
+      ...(creatorTwitter && { creator: `@${String(creatorTwitter).replace(/^@/, "")}` }),
     },
     robots: {
       index: true,
@@ -253,7 +337,7 @@ async function page({ params }: { params: Promise<{ username: string }> }) {
   const { username } = await params;
   const data = await getPublicProfileData(username);
   if (!data) {
-    return <CreatorPage username={username} />;
+    notFound();
   }
 
   return (
@@ -267,6 +351,7 @@ async function page({ params }: { params: Promise<{ username: string }> }) {
         publicPosts={data.publicPosts}
         referralId={data.referralId}
         supporterCount={data.supporterCount}
+        highlights={data.highlights}
       />
     </>
   );

@@ -33,7 +33,26 @@ function getClientIp(request: Request): string {
     "unknown";
 }
 
-function isRateLimited(request: Request, maxRequests = 30, windowMs = 60000): Response | null {
+function timingSafeEqualString(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const aBytes = enc.encode(a);
+  const bBytes = enc.encode(b);
+  const len = Math.max(aBytes.byteLength, bBytes.byteLength);
+  let diff = aBytes.byteLength ^ bBytes.byteLength;
+  for (let i = 0; i < len; i++) {
+    const ba = i < aBytes.byteLength ? aBytes[i] : 0;
+    const bb = i < bBytes.byteLength ? bBytes[i] : 0;
+    diff |= ba ^ bb;
+  }
+  return diff === 0;
+}
+
+function isRateLimited(
+  request: Request,
+  maxRequests = 30,
+  windowMs = 60000,
+  origin?: string | null,
+): Response | null {
   const ip = getClientIp(request);
   const path = new URL(request.url).pathname;
   const result = checkRateLimit(`${ip}:${path}`, maxRequests, windowMs);
@@ -43,6 +62,7 @@ function isRateLimited(request: Request, maxRequests = 30, windowMs = 60000): Re
       headers: {
         "content-type": "application/json",
         "retry-after": String(Math.ceil((result.resetAt - Date.now()) / 1000)),
+        ...corsHeaders(origin || null),
       },
     });
   }
@@ -66,7 +86,7 @@ export default {
         }
 
         if (path === "/api/community/tiers" && request.method === "GET") {
-          const limited = isRateLimited(request, 60, 60000);
+          const limited = isRateLimited(request, 60, 60000, origin);
           if (limited) return limited;
           const creatorHandle = url.searchParams.get("creatorHandle");
           if (!creatorHandle)
@@ -76,7 +96,7 @@ export default {
         }
 
         if (path === "/api/community/tiers/save" && request.method === "POST") {
-          const limited = isRateLimited(request, 20, 60000);
+          const limited = isRateLimited(request, 20, 60000, origin);
           if (limited) return limited;
           const auth = await requireAuth(request, env.FIREBASE_API_KEY, env.FIREBASE_PROJECT_ID);
           if (auth instanceof Response) return auth;
@@ -98,7 +118,7 @@ export default {
           path === "/api/community/subscribe/initiate" &&
           request.method === "POST"
         ) {
-          const limited = isRateLimited(request, 10, 60000);
+          const limited = isRateLimited(request, 10, 60000, origin);
           if (limited) return limited;
           const auth = await requireAuth(request, env.FIREBASE_API_KEY, env.FIREBASE_PROJECT_ID);
           if (auth instanceof Response) return auth;
@@ -112,10 +132,14 @@ export default {
         }
 
         if (path === "/api/community/callback" && request.method === "POST") {
-          const limited = isRateLimited(request, 30, 60000);
+          const limited = isRateLimited(request, 30, 60000, origin);
           if (limited) return limited;
           const internalAuth = request.headers.get("X-Internal-Auth");
-          if (internalAuth !== env.INTERNAL_AUTH_SECRET) {
+          if (
+            !env.INTERNAL_AUTH_SECRET ||
+            !internalAuth ||
+            !timingSafeEqualString(internalAuth, env.INTERNAL_AUTH_SECRET)
+          ) {
             return json({ error: "Unauthorized" }, 401, origin);
           }
 
@@ -134,7 +158,7 @@ export default {
         }
 
         if (path === "/api/community/members" && request.method === "GET") {
-          const limited = isRateLimited(request, 30, 60000);
+          const limited = isRateLimited(request, 30, 60000, origin);
           if (limited) return limited;
           const auth = await requireAuth(request, env.FIREBASE_API_KEY, env.FIREBASE_PROJECT_ID);
           if (auth instanceof Response) return auth;
@@ -155,7 +179,7 @@ export default {
           path === "/api/community/my-subscriptions" &&
           request.method === "GET"
         ) {
-          const limited = isRateLimited(request, 30, 60000);
+          const limited = isRateLimited(request, 30, 60000, origin);
           if (limited) return limited;
           const auth = await requireAuth(request, env.FIREBASE_API_KEY, env.FIREBASE_PROJECT_ID);
           if (auth instanceof Response) return auth;
@@ -165,7 +189,7 @@ export default {
         }
 
         if (path === "/api/community/cancel" && request.method === "POST") {
-          const limited = isRateLimited(request, 10, 60000);
+          const limited = isRateLimited(request, 10, 60000, origin);
           if (limited) return limited;
           const auth = await requireAuth(request, env.FIREBASE_API_KEY, env.FIREBASE_PROJECT_ID);
           if (auth instanceof Response) return auth;
@@ -181,7 +205,7 @@ export default {
           path === "/api/community/subscription" &&
           request.method === "GET"
         ) {
-          const limited = isRateLimited(request, 30, 60000);
+          const limited = isRateLimited(request, 30, 60000, origin);
           if (limited) return limited;
           const auth = await requireAuth(request, env.FIREBASE_API_KEY, env.FIREBASE_PROJECT_ID);
           if (auth instanceof Response) return auth;
@@ -199,7 +223,7 @@ export default {
         }
 
         if (path === "/api/community/renew" && request.method === "POST") {
-          const limited = isRateLimited(request, 10, 60000);
+          const limited = isRateLimited(request, 10, 60000, origin);
           if (limited) return limited;
           const auth = await requireAuth(request, env.FIREBASE_API_KEY, env.FIREBASE_PROJECT_ID);
           if (auth instanceof Response) return auth;
@@ -227,7 +251,7 @@ export default {
         }
 
         if (path === "/api/community/update" && request.method === "POST") {
-          const limited = isRateLimited(request, 10, 60000);
+          const limited = isRateLimited(request, 10, 60000, origin);
           if (limited) return limited;
           const auth = await requireAuth(request, env.FIREBASE_API_KEY, env.FIREBASE_PROJECT_ID);
           if (auth instanceof Response) return auth;
@@ -261,7 +285,7 @@ export default {
             method: request.method,
           },
         ).catch((logErr) => { console.error("Failed to log activity", logErr); });
-        return json({ error: message }, 500, origin);
+        return json({ error: "Internal server error" }, 500, origin);
       }
     } finally {
       drainPending(ctx);

@@ -17,7 +17,11 @@ import {
   signUploadTicket,
   verifyUploadTicket,
 } from "./mediaSign";
-import { createAssetDocument } from "./firestore";
+import {
+  createAssetDocument,
+  canUploadToCreatorHandle,
+  isUploadAdminUser,
+} from "./firestore";
 import { checkRateLimit } from "./rateLimit";
 import { drainPending } from "./audit";
 import type { ExecutionContext } from "@cloudflare/workers-types";
@@ -94,6 +98,38 @@ const IMAGE_MIMES = new Set([
   "image/gif",
 ]);
 
+const BLOCKED_UPLOAD_MIMES = new Set([
+  "image/svg+xml",
+  "text/html",
+  "application/xhtml+xml",
+  "text/javascript",
+  "application/javascript",
+  "application/x-javascript",
+  "text/ecmascript",
+  "application/ecmascript",
+  "text/xml",
+  "application/xml",
+]);
+
+const BLOCKED_UPLOAD_EXTS = new Set([
+  "svg",
+  "svgz",
+  "html",
+  "htm",
+  "xhtml",
+  "js",
+  "mjs",
+  "cjs",
+  "xml",
+  "xsl",
+  "xslt",
+]);
+
+function isBlockedUploadType(mime: string, ext: string): boolean {
+  const normalized = normalizeMimeType(mime);
+  return BLOCKED_UPLOAD_MIMES.has(normalized) || BLOCKED_UPLOAD_EXTS.has(ext.toLowerCase());
+}
+
 function parsePositiveInt(raw: string | undefined, fallback: number): number {
   const n = Number.parseInt(raw || "", 10);
   return Number.isFinite(n) && n > 0 ? n : fallback;
@@ -155,8 +191,9 @@ function resolveAssetLimit(
   };
 }
 
-function getUploadTicketSecret(env: Env): string {
-  return env.MEDIA_SIGNING_SECRET || env.FIREBASE_PRIVATE_KEY || env.FIREBASE_API_KEY;
+function getUploadTicketSecret(env: Env): string | null {
+  const secret = (env.MEDIA_SIGNING_SECRET || "").trim();
+  return secret ? secret : null;
 }
 
 async function authenticateWithCors(
@@ -311,6 +348,15 @@ async function handleFormDataUpload(
     }
 
     const ext = extFromMime(file.type, file.name);
+    if (isBlockedUploadType(file.type, ext) || isBlockedUploadType(resolvedMime, ext)) {
+      return json({ error: "Unsupported or unsafe file type" }, 400, origin);
+    }
+
+    const canUpload = await canUploadToCreatorHandle(env, creatorHandle, uid);
+    if (!canUpload) {
+      return forbidden(origin, "You do not own this creator handle");
+    }
+
     const fileName = `upload.${ext}`;
     const storagePath = getStoragePath(
       assetType,
@@ -319,6 +365,9 @@ async function handleFormDataUpload(
       country,
       fileName,
     );
+    if (!isValidPrivateKey(storagePath)) {
+      return json({ error: "Invalid storage path" }, 400, origin);
+    }
     const mimeType = resolvedMime;
     const fileSize = file.size;
 
@@ -370,9 +419,8 @@ async function handleFormDataUpload(
 
     return json(result, 200, origin);
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Upload failed";
     console.error("FormData upload error:", err);
-    return json({ error: message }, 500, origin);
+    return json({ error: "Upload failed" }, 500, origin);
   }
 }
 
@@ -407,7 +455,10 @@ async function handleBase64Upload(
       return json({ error: "Invalid data URI format" }, 400, origin);
     }
 
-    const detectedType = matches[1];
+    const detectedType = normalizeMimeType(matches[1]);
+    if (!IMAGE_MIMES.has(detectedType)) {
+      return json({ error: "Unsupported image format" }, 400, origin);
+    }
     const base64 = matches[2];
     const maxImageMB = parseInt(env.MAX_IMAGE_SIZE_MB || "20");
     const maxImageBytes = maxImageMB * 1024 * 1024;
@@ -432,6 +483,9 @@ async function handleBase64Upload(
       "ANY",
       fileName,
     );
+    if (!isValidPrivateKey(storagePath)) {
+      return json({ error: "Invalid storage path" }, 400, origin);
+    }
 
     if (visibility === "private" && !env.UPLOADS_PRIVATE_BUCKET) {
       return json({ error: "Private media storage is not configured" }, 503, origin);
@@ -475,9 +529,8 @@ async function handleBase64Upload(
 
     return json(result, 200, origin);
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Upload failed";
     console.error("Base64 upload error:", err);
-    return json({ error: message }, 500, origin);
+    return json({ error: "Upload failed" }, 500, origin);
   }
 }
 // ── Private media reads ──────────────────────────────────────
@@ -568,7 +621,8 @@ async function handleMigratePrivate(
   auth: { uid: string; isAdmin: boolean },
   origin: string | null,
 ): Promise<Response> {
-  if (!auth.isAdmin) return forbidden(origin, "Admin claim required");
+  const isAdmin = auth.isAdmin || (await isUploadAdminUser(env, auth.uid));
+  if (!isAdmin) return forbidden(origin, "Admin claim required");
   if (!env.UPLOADS_PRIVATE_BUCKET) {
     return json({ error: "Private media storage is not configured" }, 503, origin);
   }
@@ -633,6 +687,11 @@ async function handleMultipartInit(
 ): Promise<Response> {
   const auth = await authenticateWithCors(request, env, origin);
   if (auth instanceof Response) return auth;
+
+  const ticketSecret = getUploadTicketSecret(env);
+  if (!ticketSecret) {
+    return json({ error: "Upload signing is not configured" }, 503, origin);
+  }
 
   try {
     const body = (await request.json().catch(() => ({}))) as {
@@ -707,6 +766,15 @@ async function handleMultipartInit(
         : "ANY";
 
     const ext = extFromMime(rawMime, rawFileName);
+    if (isBlockedUploadType(rawMime, ext) || isBlockedUploadType(resolvedMime, ext)) {
+      return json({ error: "Unsupported or unsafe file type" }, 400, origin);
+    }
+
+    const canUpload = await canUploadToCreatorHandle(env, creatorHandle, auth.uid);
+    if (!canUpload) {
+      return forbidden(origin, "You do not own this creator handle");
+    }
+
     const safeFileName = `upload.${ext}`;
     const storagePath = getStoragePath(
       assetType,
@@ -733,7 +801,7 @@ async function handleMultipartInit(
       },
     });
 
-    const uploadToken = await signUploadTicket(getUploadTicketSecret(env), {
+    const uploadToken = await signUploadTicket(ticketSecret, {
       uid: auth.uid,
       key: storagePath,
       uploadId: multipart.uploadId,
@@ -759,9 +827,8 @@ async function handleMultipartInit(
       origin,
     );
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Failed to initialize upload";
     console.error("Multipart init error:", err);
-    return json({ error: message }, 500, origin);
+    return json({ error: "Failed to initialize upload" }, 500, origin);
   }
 }
 
@@ -774,13 +841,18 @@ async function handleMultipartPart(
   const auth = await authenticateWithCors(request, env, origin);
   if (auth instanceof Response) return auth;
 
+  const ticketSecret = getUploadTicketSecret(env);
+  if (!ticketSecret) {
+    return json({ error: "Upload signing is not configured" }, 503, origin);
+  }
+
   const uploadToken = url.searchParams.get("uploadToken") || "";
   const partNumber = Number(url.searchParams.get("partNumber") || "");
   if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10000) {
     return json({ error: "Invalid partNumber" }, 400, origin);
   }
 
-  const ticket = await verifyUploadTicket(getUploadTicketSecret(env), uploadToken);
+  const ticket = await verifyUploadTicket(ticketSecret, uploadToken);
   if (!ticket || ticket.uid !== auth.uid || !isValidPrivateKey(ticket.key)) {
     return json({ error: "Invalid or expired upload session" }, 403, origin);
   }
@@ -809,9 +881,8 @@ async function handleMultipartPart(
       origin,
     );
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Failed to upload part";
     console.error("Multipart part error:", err);
-    return json({ error: message }, 500, origin);
+    return json({ error: "Failed to upload part" }, 500, origin);
   }
 }
 
@@ -823,6 +894,11 @@ async function handleMultipartComplete(
   const auth = await authenticateWithCors(request, env, origin);
   if (auth instanceof Response) return auth;
 
+  const ticketSecret = getUploadTicketSecret(env);
+  if (!ticketSecret) {
+    return json({ error: "Upload signing is not configured" }, 503, origin);
+  }
+
   try {
     const body = (await request.json().catch(() => ({}))) as {
       uploadToken?: unknown;
@@ -830,7 +906,7 @@ async function handleMultipartComplete(
     };
 
     const uploadToken = typeof body.uploadToken === "string" ? body.uploadToken : "";
-    const ticket = await verifyUploadTicket(getUploadTicketSecret(env), uploadToken);
+    const ticket = await verifyUploadTicket(ticketSecret, uploadToken);
     if (!ticket || ticket.uid !== auth.uid || !isValidPrivateKey(ticket.key)) {
       return json({ error: "Invalid or expired upload session" }, 403, origin);
     }
@@ -898,9 +974,8 @@ async function handleMultipartComplete(
 
     return json(result, 200, origin);
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Failed to complete upload";
     console.error("Multipart complete error:", err);
-    return json({ error: message }, 500, origin);
+    return json({ error: "Failed to complete upload" }, 500, origin);
   }
 }
 
@@ -912,9 +987,14 @@ async function handleMultipartAbort(
   const auth = await authenticateWithCors(request, env, origin);
   if (auth instanceof Response) return auth;
 
+  const ticketSecret = getUploadTicketSecret(env);
+  if (!ticketSecret) {
+    return json({ error: "Upload signing is not configured" }, 503, origin);
+  }
+
   const body = (await request.json().catch(() => ({}))) as { uploadToken?: unknown };
   const uploadToken = typeof body.uploadToken === "string" ? body.uploadToken : "";
-  const ticket = await verifyUploadTicket(getUploadTicketSecret(env), uploadToken);
+  const ticket = await verifyUploadTicket(ticketSecret, uploadToken);
   if (!ticket || ticket.uid !== auth.uid || !isValidPrivateKey(ticket.key)) {
     return json({ error: "Invalid or expired upload session" }, 403, origin);
   }

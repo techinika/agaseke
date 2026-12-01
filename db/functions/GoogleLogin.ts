@@ -59,13 +59,15 @@ export const handleGoogleLogin = async (
       }
 
       try {
+        const token = await user.getIdToken();
         await fetch("/api/admin/notifications/new-user", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
           body: JSON.stringify({
             userId: user.uid,
-            userName: user.displayName || "Agaseke User",
-            userEmail: user.email,
           }),
         });
       } catch (notifError) {

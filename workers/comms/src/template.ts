@@ -62,10 +62,12 @@ export function renderEmailHtml(data: EmailTemplateData, appUrl: string, assetsU
         </p>
       </td>`;
 
-  const ctaBlock = ctaText && ctaUrl
-    ? `<tr>
+  const safeCtaUrl = sanitizeEmailUrl(ctaUrl);
+  const ctaBlock =
+    ctaText && safeCtaUrl
+      ? `<tr>
         <td align="center" style="padding: 0 24px 32px;">
-          <a href="${ctaUrl}"
+          <a href="${escapeHtml(safeCtaUrl)}"
              style="display: inline-block; padding: 14px 36px; background: #ea580c; color: #ffffff;
                     text-decoration: none; border-radius: 8px; font-size: 15px; font-weight: 600;
                     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;">
@@ -73,7 +75,7 @@ export function renderEmailHtml(data: EmailTemplateData, appUrl: string, assetsU
           </a>
         </td>
        </tr>`
-    : "";
+      : "";
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -119,7 +121,7 @@ export function renderEmailHtml(data: EmailTemplateData, appUrl: string, assetsU
 export function renderEmailText(
   body: string,
   appUrl: string,
-  options?: { whiteLabel?: boolean },
+  options?: { whiteLabel?: boolean; footerNote?: string },
 ): string {
   const stripHtml = (html: string): string => {
     let formatted = html
@@ -157,6 +159,8 @@ export function renderEmailText(
     return formatted;
   };
 
-  const footer = options?.whiteLabel ? `---\nSent via Agaseke` : `---\n${appUrl}`;
+  const cleanFooterNote = options?.footerNote ? stripHtml(options.footerNote) : "";
+  const footerBase = options?.whiteLabel ? "Sent via Agaseke" : appUrl;
+  const footer = cleanFooterNote ? `---\n${cleanFooterNote}\n${footerBase}` : `---\n${footerBase}`;
   return `${stripHtml(body)}\n\n${footer}`;
 }

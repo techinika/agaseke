@@ -1,4 +1,5 @@
 import { getOrganizationSchemaJsonLd, getWebsiteSchema, getFAQSchema } from "@/lib/schemas";
+import { safeJsonLd } from "@/lib/safeJsonLd";
 
 export default function HomeSchema() {
   const organization = getOrganizationSchemaJsonLd();
@@ -30,15 +31,15 @@ export default function HomeSchema() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(organization) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(organization) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(website) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(website) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(faq) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(faq) }}
       />
     </>
   );

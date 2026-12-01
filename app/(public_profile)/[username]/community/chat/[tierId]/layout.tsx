@@ -1,7 +1,7 @@
 import { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Subscriber Chat | Agaseke",
+  title: "Subscriber Chat",
   robots: { index: false, follow: false },
 };
 

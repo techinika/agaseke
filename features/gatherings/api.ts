@@ -12,6 +12,7 @@ import {
 } from "firebase/firestore";
 import { db } from "@/db/firebase";
 import { resolveHistoricalCurrency } from "@/lib/money/historicalCurrency";
+import { isSuccessfulOrUnsetStatus } from "@/lib/payouts/earningsBreakdown";
 
 export interface GatheringRecord extends Record<string, unknown> {
   id: string;
@@ -67,15 +68,18 @@ export function subscribeToCreatorTicketSales(
   );
   return onSnapshot(q, (snapshot) => {
     let revenue = 0;
+    let successfulCount = 0;
     const revenueByCurrency: Record<string, number> = {};
     snapshot.docs.forEach((d) => {
       const data = d.data() as Record<string, unknown>;
+      if (!isSuccessfulOrUnsetStatus(data.status)) return;
       const amount = Number(data.ticketAmount || 0);
       const cur = resolveHistoricalCurrency(data) || "RWF";
       revenue += amount;
       revenueByCurrency[cur] = (revenueByCurrency[cur] || 0) + amount;
+      successfulCount += 1;
     });
-    onData({ revenue, revenueByCurrency, count: snapshot.docs.length });
+    onData({ revenue, revenueByCurrency, count: successfulCount });
   });
 }
 

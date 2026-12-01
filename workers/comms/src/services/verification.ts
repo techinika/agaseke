@@ -1,5 +1,6 @@
 import type { EmailService } from "../types";
 import { resolveAdminRecipient } from "./adminRecipient";
+import { escapeHtml } from "./sanitize";
 
 export const verificationRequest: EmailService = {
   purpose: "verification_request",
@@ -12,38 +13,39 @@ export const verificationRequest: EmailService = {
     return `New KYC Verification Request: ${label}`;
   },
   async buildTemplateData(data) {
-    const handle = data.creatorHandle as string | undefined;
-    const creatorEmail = data.email as string | undefined;
-    const phone = data.phoneNumber as string | undefined;
+    const handle = data.creatorHandle ? escapeHtml(String(data.creatorHandle)) : "";
+    const creatorEmail = data.email ? escapeHtml(String(data.email)) : "";
+    const phone = data.phoneNumber ? escapeHtml(String(data.phoneNumber)) : "";
+    const safeCreatorOrAccount = escapeHtml(
+      String(data.creatorName || data.accountName || "Creator"),
+    );
+    const safeAccountName = escapeHtml(String(data.accountName || ""));
+    const safeBankName = escapeHtml(String(data.bankName || ""));
+    const safeAccountNumber = escapeHtml(String(data.accountNumber || ""));
+    const safeCountry = escapeHtml(String(data.country || ""));
+    const safePreference = escapeHtml(String(data.payoutPreference || ""));
+    const safeSwift = data.swiftCode ? escapeHtml(String(data.swiftCode)) : "";
+
     return {
       headerColor: "#f59e0b",
       headerTitle: "Verification Request",
-      title: `New verification request from ${(data.creatorName as string) || (data.accountName as string)}`,
+      title: `New verification request from ${safeCreatorOrAccount}`,
       body: `<table style="width:100%;border-collapse:collapse;margin:8px 0;">
-               <tr><td style="padding:6px 0;color:#888;">Account Name</td><td style="padding:6px 0;font-weight:600;">${data.accountName as string}</td></tr>
+               <tr><td style="padding:6px 0;color:#888;">Account Name</td><td style="padding:6px 0;font-weight:600;">${safeAccountName}</td></tr>
                ${handle ? `<tr><td style="padding:6px 0;color:#888;">Handle</td><td style="padding:6px 0;">@${handle}</td></tr>` : ""}
                ${creatorEmail ? `<tr><td style="padding:6px 0;color:#888;">Email</td><td style="padding:6px 0;">${creatorEmail}</td></tr>` : ""}
                ${phone ? `<tr><td style="padding:6px 0;color:#888;">Phone</td><td style="padding:6px 0;">${phone}</td></tr>` : ""}
-               <tr><td style="padding:6px 0;color:#888;">Bank / Provider</td><td style="padding:6px 0;">${data.bankName as string}</td></tr>
-               <tr><td style="padding:6px 0;color:#888;">Account</td><td style="padding:6px 0;">${data.accountNumber as string}</td></tr>
-               <tr><td style="padding:6px 0;color:#888;">Country</td><td style="padding:6px 0;">${data.country as string}</td></tr>
-               <tr><td style="padding:6px 0;color:#888;">Payout Preference</td><td style="padding:6px 0;text-transform:capitalize;">${data.payoutPreference as string}</td></tr>
-               ${data.swiftCode ? `<tr><td style="padding:6px 0;color:#888;">SWIFT</td><td style="padding:6px 0;">${data.swiftCode as string}</td></tr>` : ""}
+               <tr><td style="padding:6px 0;color:#888;">Bank / Provider</td><td style="padding:6px 0;">${safeBankName}</td></tr>
+               <tr><td style="padding:6px 0;color:#888;">Account</td><td style="padding:6px 0;">${safeAccountNumber}</td></tr>
+               <tr><td style="padding:6px 0;color:#888;">Country</td><td style="padding:6px 0;">${safeCountry}</td></tr>
+               <tr><td style="padding:6px 0;color:#888;">Payout Preference</td><td style="padding:6px 0;text-transform:capitalize;">${safePreference}</td></tr>
+               ${safeSwift ? `<tr><td style="padding:6px 0;color:#888;">SWIFT</td><td style="padding:6px 0;">${safeSwift}</td></tr>` : ""}
              </table>`,
       ctaText: "Review in Admin",
       ctaUrl: `${data.appUrl}/admin`,
     };
   },
 };
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
 
 export const verificationFeedback: EmailService = {
   purpose: "verification_feedback",

@@ -1,6 +1,8 @@
 import { baseUrl } from "@/lib/baseUrl";
+import { normalizeSocialUrl } from "@/lib/urlUtils";
 
 interface OrganizationSchema {
+  "@type": "Organization";
   name: string;
   description: string;
   url: string;
@@ -10,6 +12,7 @@ interface OrganizationSchema {
 
 export function getOrganizationSchema(): OrganizationSchema {
   return {
+    "@type": "Organization",
     name: "Agaseke",
     description:
       "The premier platform for African creators to monetize their content and grow their community through support from fans.",
@@ -61,7 +64,7 @@ export function getOrganizationSchemaJsonLd() {
 }
 
 export function getBreadcrumbSchema(
-  items: Array<{ name: string; url: string }>
+  items: Array<{ name: string; url: string }>,
 ) {
   return {
     "@context": "https://schema.org",
@@ -70,7 +73,7 @@ export function getBreadcrumbSchema(
       "@type": "ListItem",
       position: index + 1,
       name: item.name,
-      item: `${baseUrl}${item.url}`,
+      item: item.url.startsWith("http") ? item.url : `${baseUrl}${item.url}`,
     })),
   };
 }
@@ -80,33 +83,42 @@ export function getCreatorProfileSchema(
   name: string,
   bio: string | null,
   image: string | null,
-  verified: boolean,
+  _verified: boolean,
   socials: {
     twitter?: string | null;
     instagram?: string | null;
+    linkedin?: string | null;
     youtube?: string | null;
-  }
+    tiktok?: string | null;
+    web?: string | null;
+  },
+  views?: number,
 ) {
-  const sameAs: string[] = [];
-  if (socials.twitter) sameAs.push(`https://x.com/${socials.twitter}`);
-  if (socials.instagram)
-    sameAs.push(`https://instagram.com/${socials.instagram}`);
-  if (socials.youtube) sameAs.push(socials.youtube);
+  const sameAs = [
+    normalizeSocialUrl(socials.twitter, "twitter"),
+    normalizeSocialUrl(socials.instagram, "instagram"),
+    normalizeSocialUrl(socials.linkedin, "linkedin"),
+    normalizeSocialUrl(socials.youtube, "youtube"),
+    normalizeSocialUrl(socials.tiktok, "tiktok"),
+    normalizeSocialUrl(socials.web, "web"),
+  ].filter((value): value is string => Boolean(value));
 
   return {
     "@context": "https://schema.org",
     "@type": "Person",
     name,
     alternateName: handle,
-    description: bio,
-    image: image || undefined,
+    identifier: handle,
+    jobTitle: "Creator",
+    description: bio || `Content creator on Agaseke`,
+    image: image || `${baseUrl}/agaseke.png`,
     url: `${baseUrl}/${handle}`,
     ...(sameAs.length > 0 && { sameAs }),
-    ...(verified && {
-      aggregateRating: {
-        "@type": "AggregateRating",
-        ratingValue: "4.8",
-        reviewCount: "100",
+    ...(typeof views === "number" && views > 0 && {
+      interactionStatistic: {
+        "@type": "InteractionCounter",
+        interactionType: "https://schema.org/WatchAction",
+        userInteractionCount: views,
       },
     }),
     mainEntityOfPage: {
@@ -123,25 +135,30 @@ export function getProductSchema(
   currency: string,
   image: string,
   creatorName: string,
-  url: string
+  url: string,
+  inStock = true,
 ) {
+  const fullUrl = url.startsWith("http") ? url : `${baseUrl}${url}`;
   return {
     "@context": "https://schema.org",
     "@type": "Product",
     name,
     description,
-    image,
+    ...(image ? { image } : {}),
     offers: {
       "@type": "Offer",
-      price: price,
+      price,
       priceCurrency: currency,
-      availability: "https://schema.org/InStock",
+      availability: inStock
+        ? "https://schema.org/InStock"
+        : "https://schema.org/OutOfStock",
+      url: fullUrl,
       seller: {
         "@type": "Person",
         name: creatorName,
       },
     },
-    url: `${baseUrl}${url}`,
+    url: fullUrl,
   };
 }
 
@@ -150,33 +167,58 @@ export function getGiveawaySchema(
   description: string,
   organizerName: string,
   organizerUrl: string,
-  startDate: Date,
-  endDate: Date,
-  prizeValue?: number
+  startDate?: Date,
+  endDate?: Date,
+  prizeValue?: number,
+  currency = "RWF",
+  image?: string,
+  url?: string,
 ) {
+  const fullOrganizerUrl = organizerUrl.startsWith("http")
+    ? organizerUrl
+    : `${baseUrl}${organizerUrl}`;
+  const fullUrl = url
+    ? url.startsWith("http")
+      ? url
+      : `${baseUrl}${url}`
+    : undefined;
+
   return {
     "@context": "https://schema.org",
-    "@type": "Giveaway",
+    "@type": "Event",
     name: title,
     description,
+    ...(image ? { image } : {}),
+    ...(fullUrl ? { url: fullUrl } : {}),
+    eventAttendanceMode: "https://schema.org/OnlineEventAttendanceMode",
+    eventStatus: "https://schema.org/EventScheduled",
     organizer: {
       "@type": "Person",
       name: organizerName,
-      url: organizerUrl,
+      url: fullOrganizerUrl,
     },
-    startDate: startDate.toISOString(),
-    endDate: endDate.toISOString(),
-    ...(prizeValue && {
-      prize: {
-        "@type": "MonetaryAmount",
-        value: prizeValue,
-        currency: "RWF",
-      },
-    }),
+    ...(startDate && !Number.isNaN(startDate.getTime())
+      ? { startDate: startDate.toISOString() }
+      : {}),
+    ...(endDate && !Number.isNaN(endDate.getTime())
+      ? { endDate: endDate.toISOString() }
+      : {}),
+    offers: {
+      "@type": "Offer",
+      price: 0,
+      priceCurrency: currency,
+      availability: "https://schema.org/InStock",
+      ...(fullUrl ? { url: fullUrl } : {}),
+      ...(typeof prizeValue === "number" && prizeValue > 0
+        ? { description: `Prize value: ${prizeValue} ${currency}` }
+        : {}),
+    },
   };
 }
 
-export function getFAQSchema(questions: Array<{ question: string; answer: string }>) {
+export function getFAQSchema(
+  questions: Array<{ question: string; answer: string }>,
+) {
   return {
     "@context": "https://schema.org",
     "@type": "FAQPage",

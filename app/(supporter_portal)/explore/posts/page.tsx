@@ -125,7 +125,7 @@ async function getInitialExplorePosts() {
 }
 
 export const metadata: Metadata = {
-  title: "Discover Public Posts from African Creators | Agaseke",
+  title: "Discover Public Posts from African Creators",
   description:
     "Browse public posts from Africa's most talented creators. Read stories, watch videos, view images, and discover the content shaping the continent's creative landscape.",
   keywords: [

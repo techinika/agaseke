@@ -1,26 +1,37 @@
-import type { EmailService } from "../types";
+import type { EmailService, Env } from "../types";
 import { buildCreatorSenderAddress } from "../ses";
-import { fetchCreatorBranding, fetchProfileContact } from "./helpers";
+import { fetchCreatorBranding, fetchCreatorEmail, fetchProfileContact } from "./helpers";
 import { escapeHtml, plainTextToEmailHtml, sanitizeEmailUrl } from "./sanitize";
 
 export const supportReceived: EmailService = {
   purpose: "support_received",
-  async resolveRecipients(data) {
-    return { to: data.creatorEmail as string };
+  async resolveRecipients(data, env) {
+    const trustedInternal = data.__trustedInternal === true;
+    const creatorUid = typeof data.creatorUid === "string" ? data.creatorUid.trim() : "";
+    const creatorHandle = typeof data.creatorHandle === "string" ? data.creatorHandle.trim() : "";
+    if (creatorUid || creatorHandle) {
+      const resolved = await fetchCreatorEmail(creatorUid, env || (data.env as Env), creatorHandle || undefined);
+      if (resolved) return { to: resolved };
+    }
+    return { to: trustedInternal ? (data.creatorEmail as string) : "" };
   },
   buildSubject(data) {
-    return `You just received ${data.amount as string} on Agaseke!`;
+    return `You just received ${String(data.amount ?? "")} on Agaseke!`;
   },
   async buildTemplateData(data) {
+    const safeAmount = escapeHtml(String(data.amount ?? ""));
+    const safeSupporterName = escapeHtml(String(data.supporterName || "A supporter"));
+    const rawMessage = typeof data.message === "string" ? data.message.trim() : "";
+    const safeMessage = rawMessage ? escapeHtml(rawMessage) : "";
     return {
       headerColor: "#059669",
       headerTitle: "Support Received",
-      title: `You received ${data.amount as string} from ${data.supporterName as string}!`,
+      title: `You received ${safeAmount} from ${safeSupporterName}!`,
       body: `<p style="font-size:24px;font-weight:700;text-align:center;color:#059669;padding:16px 0;">
-               ${data.amount as string}
+               ${safeAmount}
              </p>
-             <p><strong>From:</strong> ${data.supporterName as string}</p>
-             ${data.message ? `<div style="background:#f8f9fa;padding:12px 16px;border-radius:4px;margin:8px 0;"><p style="margin:0;font-style:italic;">"${data.message as string}"</p></div>` : ""}`,
+             <p><strong>From:</strong> ${safeSupporterName}</p>
+             ${safeMessage ? `<div style="background:#f8f9fa;padding:12px 16px;border-radius:4px;margin:8px 0;"><p style="margin:0;font-style:italic;">&ldquo;${safeMessage}&rdquo;</p></div>` : ""}`,
       ctaText: "View Supporters",
       ctaUrl: `${data.appUrl}/creator/supporters`,
     };
@@ -79,7 +90,7 @@ export const supportThankYou: EmailService = {
     const rawCustom = branding.supportThankYouMessage || defaultMessage;
     const bodyHtml = plainTextToEmailHtml(rawCustom);
     const appUrl = String(data.appUrl || env?.APP_URL || "https://agaseke.me").replace(/\/$/, "");
-    const rawCreatorUrl = handle ? `${appUrl}/${handle}` : appUrl;
+    const rawCreatorUrl = handle ? `${appUrl}/${encodeURIComponent(handle)}` : appUrl;
     const safeCreatorUrl = sanitizeEmailUrl(rawCreatorUrl) || appUrl;
 
     return {
@@ -100,7 +111,7 @@ export const supportThankYou: EmailService = {
              }`,
       ctaText: `Visit ${safeBrand}`,
       ctaUrl: safeCreatorUrl,
-      footerNote: `From ${safeBrand} — thank you for your support.`,
+      footerNote: `You are receiving this email because you supported ${safeBrand}.`,
     };
   },
 };

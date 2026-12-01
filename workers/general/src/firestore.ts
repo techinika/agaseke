@@ -78,3 +78,22 @@ export async function firestorePost(
 
   return res.json() as Promise<Record<string, unknown>>;
 }
+
+export async function firestoreGetDoc(
+  env: { FIREBASE_CLIENT_EMAIL: string; FIREBASE_PRIVATE_KEY: string; FIREBASE_PROJECT_ID: string },
+  collectionPath: string,
+  docId: string,
+): Promise<Record<string, unknown> | null> {
+  if (!docId || docId.includes("/") || docId.includes("..")) return null;
+  const token = await getFirestoreToken(env);
+  if (!token) return null;
+
+  const docPath = `${collectionPath}/${encodeURIComponent(docId)}`;
+  const url = `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/${docPath}`;
+  const res = await auditedFetch(env, "GET", docPath, url, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) return null;
+
+  return res.json() as Promise<Record<string, unknown>>;
+}

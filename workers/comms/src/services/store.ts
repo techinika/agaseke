@@ -53,7 +53,7 @@ export const storeOrder: EmailService = {
             whiteLabel: true,
             brandName: branding.brandName,
             brandLogoUrl: branding.brandLogoUrl,
-            footerNote: `Order confirmation from ${escapeHtml(branding.brandName)}`,
+            footerNote: `You are receiving this email because you placed an order with ${escapeHtml(branding.brandName)}.`,
           }
         : {}),
       title: `Thank you for your purchase, ${escapeHtml(String(data.buyerName || "friend"))}!`,
@@ -119,7 +119,7 @@ export const storeStatus: EmailService = {
             whiteLabel: true,
             brandName: branding.brandName,
             brandLogoUrl: branding.brandLogoUrl,
-            footerNote: `Order update from ${escapeHtml(branding.brandName)}`,
+            footerNote: `You are receiving this email because you placed an order with ${escapeHtml(branding.brandName)}.`,
           }
         : {}),
       title: `Your order from ${escapeHtml(String(data.creatorName || ""))} is ${labels[status] || status}`,

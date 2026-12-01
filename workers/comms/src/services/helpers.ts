@@ -400,3 +400,68 @@ export async function fetchCreatorEmail(
     return "";
   }
 }
+
+export interface CreatorOwnerRecord {
+  handle: string;
+  uid: string;
+  email: string;
+  name: string;
+}
+
+export async function isAdminUser(uid: string, env: Env): Promise<boolean> {
+  if (!uid || !env?.FIREBASE_PROJECT_ID) return false;
+  try {
+    const profile = await firestoreFetch(env, `profiles/${uid}`);
+    const fields = (profile?.fields || {}) as Record<string, FirestoreFieldValue>;
+    return fields.isAdmin?.booleanValue === true;
+  } catch (err) {
+    console.error("isAdminUser check failed:", err);
+    return false;
+  }
+}
+
+export async function fetchCreatorRecord(
+  env: Env,
+  options: { creatorHandle?: string; creatorUid?: string },
+): Promise<CreatorOwnerRecord | null> {
+  if (!env?.FIREBASE_PROJECT_ID) return null;
+  const cleanHandle = (options.creatorHandle || "").trim().replace(/^@+/, "");
+  try {
+    if (cleanHandle) {
+      const doc = await firestoreFetch(env, `creators/${encodeURIComponent(cleanHandle)}`);
+      if (doc?.fields) {
+        const fields = doc.fields as Record<string, FirestoreFieldValue>;
+        return {
+          handle: cleanHandle,
+          uid: (fields.uid?.stringValue || "").trim(),
+          email: (fields.email?.stringValue || "").trim(),
+          name: (fields.name?.stringValue || "").trim(),
+        };
+      }
+    }
+
+    const uid = (options.creatorUid || "").trim();
+    if (uid) {
+      const results = await firestoreRunQuery(env, "creators", "uid", {
+        stringValue: uid,
+      });
+      const firstDoc = results.find((r) => r.document?.fields) as
+        | { document?: FirestoreDoc & { name?: string } }
+        | undefined;
+      if (firstDoc?.document?.fields) {
+        const docName = String(firstDoc.document.name || "");
+        const handle = docName.split("/").pop() || "";
+        const fields = firstDoc.document.fields;
+        return {
+          handle,
+          uid: (fields.uid?.stringValue || uid).trim(),
+          email: (fields.email?.stringValue || "").trim(),
+          name: (fields.name?.stringValue || "").trim(),
+        };
+      }
+    }
+  } catch (err) {
+    console.error("fetchCreatorRecord error:", err);
+  }
+  return null;
+}

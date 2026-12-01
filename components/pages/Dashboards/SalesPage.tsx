@@ -16,6 +16,7 @@ import {
 import { useAuth } from "@/auth/AuthContext";
 import { formatCurrency } from "@/types/currency";
 import { resolveHistoricalCurrency } from "@/lib/money/historicalCurrency";
+import { isSuccessfulOrUnsetStatus } from "@/lib/payouts/earningsBreakdown";
 import {
   Avatar,
   Badge,
@@ -163,6 +164,8 @@ export function SalesAnalytics({ embedded = false }: { embedded?: boolean }) {
   }, [creator?.handle]);
 
   const filteredSales = sales.filter((sale) => {
+    if (!isSuccessfulOrUnsetStatus(sale.status)) return false;
+
     const product = products[sale.productId];
     const profile = profiles[sale.buyerId];
     const buyerName = profile?.displayName || sale.buyerName || "Anonymous";

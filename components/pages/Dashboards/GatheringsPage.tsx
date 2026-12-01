@@ -169,6 +169,7 @@ export default function GatheringsPage() {
         supporterEmail: attendee.supporterEmail,
         supporterName: attendee.supporterName,
         creatorName: creator?.name,
+        creatorHandle: creator?.handle || "",
         eventTitle: activeEvent.title,
         eventDate: activeEvent.date,
         eventTime: activeEvent.time,
@@ -234,6 +235,7 @@ export default function GatheringsPage() {
         supporterEmail: attendee.supporterEmail,
         supporterName: attendee.supporterName,
         creatorName: creator?.name,
+        creatorHandle: creator?.handle || "",
         eventTitle: activeEvent.title,
         eventDate: activeEvent.date,
       }).catch((err) => {
@@ -305,6 +307,7 @@ export default function GatheringsPage() {
         supporterEmail: attendee.supporterEmail,
         supporterName: attendee.supporterName,
         creatorName: creator?.name,
+        creatorHandle: creator?.handle || "",
         eventTitle: activeEvent?.title,
         eventDate: activeEvent?.date,
         action: `undo_${previousStatus}`,

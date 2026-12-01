@@ -1,4 +1,5 @@
-import type { EmailService, EmailAddresses, EmailTemplateData } from "../types";
+import type { EmailService } from "../types";
+import { escapeHtml } from "./sanitize";
 
 export const welcomeUser: EmailService = {
   purpose: "welcome_user",
@@ -9,11 +10,11 @@ export const welcomeUser: EmailService = {
     return "Welcome to Agaseke - Supporting African Creativity!";
   },
   async buildTemplateData(data) {
-    const name = data.name as string;
+    const safeName = escapeHtml(String(data.name || "there"));
     return {
       headerColor: "#ea580c",
       headerTitle: "Welcome to Agaseke",
-      title: `Hey ${name}, welcome to Agaseke!`,
+      title: `Hey ${safeName}, welcome to Agaseke!`,
       body: `<p>Agaseke is a platform that connects African creators with the people who believe in them.</p>
              <p>Here's what you can do:</p>
              <ul>
@@ -45,11 +46,11 @@ export const welcomeCreator: EmailService = {
     return "Welcome to Agaseke - Start Earning from Your Work!";
   },
   async buildTemplateData(data) {
-    const name = data.name as string;
+    const safeName = escapeHtml(String(data.name || "Creator"));
     return {
       headerColor: "#ea580c",
       headerTitle: "Welcome to Agaseke",
-      title: `Hey ${name}, welcome to Agaseke!`,
+      title: `Hey ${safeName}, welcome to Agaseke!`,
       body: `<p>I'm Songa, founder of Agaseke. I personally wanted to welcome you to the platform.</p>
              <p>Agaseke is built for African creators like you. Here's how to get started:</p>
              <ul>
@@ -76,16 +77,17 @@ export const profileLive: EmailService = {
     return "Your creator profile is now live!";
   },
   async buildTemplateData(data) {
-    const name = data.name as string;
-    const handle = data.handle as string;
+    const safeName = escapeHtml(String(data.name || "Creator"));
+    const safeHandle = escapeHtml(String(data.handle || ""));
+    const safeAppUrl = escapeHtml(String(data.appUrl || ""));
     return {
       headerColor: "#059669",
       headerTitle: "Profile Live",
-      title: `Great news, ${name}!`,
+      title: `Great news, ${safeName}!`,
       body: `<p>Your creator profile is now live and visible to the world.</p>
              <p>Share your profile link with your fans and start building your community:</p>
              <p style="text-align:center;font-size:18px;font-weight:600;">
-               ${data.appUrl}/${handle}
+               ${safeAppUrl}/${safeHandle}
              </p>
              <p>Join our creator community on WhatsApp to connect with other creators, share tips, and get updates:</p>`,
       ctaText: "Join Creator WhatsApp Group",

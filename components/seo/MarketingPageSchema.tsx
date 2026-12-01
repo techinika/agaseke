@@ -4,6 +4,7 @@ import {
   getBreadcrumbSchema,
   getFAQSchema,
 } from "@/lib/schemas";
+import { safeJsonLd } from "@/lib/safeJsonLd";
 
 interface FAQ {
   question: string;
@@ -51,15 +52,15 @@ export default function MarketingPageSchema({
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(webPage) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(webPage) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumb) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(breadcrumb) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(faq) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(faq) }}
       />
     </>
   );

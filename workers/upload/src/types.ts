@@ -69,6 +69,16 @@ const ASSET_FOLDER_MAP: Record<AssetType, string> = {
   message_attachment: "agaseke/messages",
 };
 
+function sanitizePathSegment(raw: string, fallback: string): string {
+  const cleaned = (raw || "")
+    .trim()
+    .replace(/[^A-Za-z0-9_.-]/g, "_")
+    .replace(/\.{2,}/g, "_")
+    .replace(/^\.+|\.+$/g, "")
+    .slice(0, 100);
+  return cleaned || fallback;
+}
+
 export function getStoragePath(
   assetType: AssetType,
   creatorHandle: string,
@@ -77,30 +87,34 @@ export function getStoragePath(
   fileName: string
 ): string {
   const uuid = crypto.randomUUID();
-  const ext = fileName.split(".").pop() || "bin";
+  const rawExt = fileName.split(".").pop() || "bin";
+  const ext = rawExt.toLowerCase().replace(/[^a-z0-9]/g, "") || "bin";
+  const safeHandle = sanitizePathSegment(creatorHandle, "user");
+  const safeSubType = sanitizePathSegment(subType, "general");
+  const safeCountry = sanitizePathSegment(country, "ANY");
   const folder = ASSET_FOLDER_MAP[assetType];
 
   switch (assetType) {
     case "post_image":
-      return `${folder}/${creatorHandle}/${uuid}.${ext}`;
+      return `${folder}/${safeHandle}/${uuid}.${ext}`;
     case "post_video":
-      return `${folder}/${creatorHandle}/${uuid}.${ext}`;
+      return `${folder}/${safeHandle}/${uuid}.${ext}`;
     case "post_document":
-      return `${folder}/${subType || "general"}/${creatorHandle}/${uuid}.${ext}`;
+      return `${folder}/${safeSubType}/${safeHandle}/${uuid}.${ext}`;
     case "product_thumbnail":
-      return `${folder}/${creatorHandle}/${uuid}.${ext}`;
+      return `${folder}/${safeHandle}/${uuid}.${ext}`;
     case "product_content":
-      return `${folder}/${creatorHandle}/${uuid}.${ext}`;
+      return `${folder}/${safeHandle}/${uuid}.${ext}`;
     case "partner_logo":
-      return `${folder}/${creatorHandle}/${uuid}.${ext}`;
+      return `${folder}/${safeHandle}/${uuid}.${ext}`;
     case "creator_profile":
       return `${folder}/${uuid}.${ext}`;
     case "creator_cover":
       return `${folder}/${uuid}.${ext}`;
     case "verification_document":
-      return `${folder}/${country || "ANY"}/${uuid}.${ext}`;
+      return `${folder}/${safeCountry}/${uuid}.${ext}`;
     case "message_attachment":
-      return `${folder}/${creatorHandle}/${uuid}.${ext}`;
+      return `${folder}/${safeHandle}/${uuid}.${ext}`;
   }
 }
 

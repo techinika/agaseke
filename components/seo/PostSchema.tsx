@@ -1,4 +1,5 @@
 import { getBreadcrumbSchema, getPostSchema } from "@/lib/schemas";
+import { safeJsonLd } from "@/lib/safeJsonLd";
 
 interface PostSchemaProps {
   headline: string;
@@ -27,12 +28,12 @@ export default function PostSchema({
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(postJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(postJsonLd) }}
       />
       {breadcrumbJsonLd && (
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+          dangerouslySetInnerHTML={{ __html: safeJsonLd(breadcrumbJsonLd) }}
         />
       )}
     </>

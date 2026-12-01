@@ -8,6 +8,7 @@ interface EventSchemaProps {
   image: string;
   url: string;
   organizerName: string;
+  organizerHandle?: string;
   organizerUrl?: string;
   startDate?: string;
   endDate?: string;
@@ -20,18 +21,25 @@ export default function EventSchema({
   image,
   url,
   organizerName,
+  organizerHandle,
   organizerUrl,
   startDate,
   endDate,
   location,
 }: EventSchemaProps) {
+  const resolvedHandle =
+    organizerHandle ||
+    organizerUrl?.replace(/^https?:\/\/[^/]+/, "").replace(/^\//, "") ||
+    "";
+  const resolvedOrganizerPath = organizerUrl || (resolvedHandle ? `/${resolvedHandle}` : "/explore");
+
   const event = getEventSchema({
     name,
     description,
     image,
     url: `${baseUrl}${url}`,
     organizerName,
-    organizerUrl: organizerUrl ? `${baseUrl}${organizerUrl}` : undefined,
+    organizerUrl: `${baseUrl}${resolvedOrganizerPath}`,
     startDate,
     endDate,
     location,
@@ -39,8 +47,11 @@ export default function EventSchema({
 
   const breadcrumbs = getBreadcrumbSchema([
     { name: "Home", url: "/" },
-    { name: organizerName, url: organizerUrl || `/${organizerName}` },
-    { name: "Events", url: `${organizerUrl || `/${organizerName}`}/gatherings` },
+    { name: organizerName, url: resolvedOrganizerPath },
+    {
+      name: "Events",
+      url: resolvedHandle ? `/${resolvedHandle}?tab=gatherings` : resolvedOrganizerPath,
+    },
     { name, url },
   ]);
 

@@ -47,14 +47,19 @@ import { formatMoney as formatCurrency } from "@/lib/format/money";
 export default function GatheringDetailPage({
   username,
   gatheringId,
+  initialGathering = null,
+  initialCreator = null,
 }: {
   username: string;
   gatheringId: string;
+  initialGathering?: Gathering | null;
+  initialCreator?: any;
 }) {
   const { user, profile, isLoggedIn } = useAuth();
-  const [loading, setLoading] = useState(true);
-  const [gathering, setGathering] = useState<Gathering | null>(null);
-  const [creatorData, setCreatorData] = useState<any>(null);
+  const hasInitial = Boolean(initialGathering && initialCreator);
+  const [loading, setLoading] = useState(!hasInitial);
+  const [gathering, setGathering] = useState<Gathering | null>(initialGathering);
+  const [creatorData, setCreatorData] = useState<any>(initialCreator);
   const [isSupporter, setIsSupporter] = useState(false);
   const [isRsvped, setIsRsvped] = useState(false);
   const [rsvping, setRsvping] = useState(false);
@@ -86,33 +91,35 @@ export default function GatheringDetailPage({
 
   useEffect(() => {
     const fetchData = async () => {
-      try {
-        const creatorRef = doc(db, "creators", username);
-        const creatorSnap = await getDoc(creatorRef);
-        if (!creatorSnap.exists()) {
-          setLoading(false);
-          return;
-        }
-        setCreatorData(creatorSnap.data());
+      if (!hasInitial || refreshKey > 0) {
+        try {
+          const creatorRef = doc(db, "creators", username);
+          const creatorSnap = await getDoc(creatorRef);
+          if (!creatorSnap.exists()) {
+            setLoading(false);
+            return;
+          }
+          setCreatorData(creatorSnap.data());
 
-        const gRef = doc(db, "creatorGatherings", gatheringId);
-        const gSnap = await getDoc(gRef);
-        if (!gSnap.exists()) {
+          const gRef = doc(db, "creatorGatherings", gatheringId);
+          const gSnap = await getDoc(gRef);
+          if (!gSnap.exists()) {
+            setLoading(false);
+            return;
+          }
+          setGathering({ id: gSnap.id, ...gSnap.data() } as Gathering);
+        } catch (e) {
+          console.error(e);
+          logError("gathering", "GatheringDetailPage: Error loading gathering", {
+            metadata: {
+              username,
+              gatheringId,
+              errorData: JSON.stringify(e, Object.getOwnPropertyNames(e)).slice(0, 5000),
+            },
+          });
           setLoading(false);
           return;
         }
-        setGathering({ id: gSnap.id, ...gSnap.data() } as Gathering);
-      } catch (e) {
-        console.error(e);
-        logError("gathering", "GatheringDetailPage: Error loading gathering", {
-          metadata: {
-            username,
-            gatheringId,
-            errorData: JSON.stringify(e, Object.getOwnPropertyNames(e)).slice(0, 5000),
-          },
-        });
-        setLoading(false);
-        return;
       }
 
       if (user) {
@@ -144,7 +151,7 @@ export default function GatheringDetailPage({
       setLoading(false);
     };
     void fetchData();
-  }, [username, gatheringId, user, refreshAttendance, refreshKey]);
+  }, [username, gatheringId, user, refreshAttendance, refreshKey, hasInitial]);
 
   const handleRSVP = () => {
     if (!user || !gathering) {
@@ -298,7 +305,7 @@ export default function GatheringDetailPage({
       <div className="mx-auto max-w-3xl px-6 py-8">
         <div className="mb-8 flex items-center justify-between">
           <Link
-            href={`/${username}/gatherings`}
+            href={`/${username}?tab=gatherings`}
             className="flex min-h-11 items-center gap-2 text-muted-fg transition hover:text-fg"
           >
             <ArrowLeft size={20} aria-hidden="true" />

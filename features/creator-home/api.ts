@@ -94,6 +94,8 @@ function firstNonEmptyString(values: unknown[]): string | undefined {
   return undefined;
 }
 
+export const CREATOR_SPACE_RECENT_TRANSACTIONS_LIMIT = 10;
+
 export function buildRecentTransactions(params: {
   transactionDocs: Array<Record<string, unknown> & { id: string }>;
   supportDocs: Array<Record<string, unknown> & { id: string }>;
@@ -139,7 +141,7 @@ export function buildRecentTransactions(params: {
       detail: pickTransactionDetail(type, tx),
       amount,
       currency: resolveHistoricalCurrency(tx),
-      status: rawStatus ? rawStatus.toLowerCase() : "successful",
+      status: rawStatus ? rawStatus.toLowerCase() : "pending",
       createdAt: tx.createdAt ?? tx.updatedAt ?? matchedSupport?.createdAt,
       anonymous,
     });
@@ -169,7 +171,11 @@ export function buildRecentTransactions(params: {
   }
 
   results.sort((a, b) => toTimestampMs(b.createdAt) - toTimestampMs(a.createdAt));
-  return results.slice(0, params.limitCount ?? 10);
+  const resolvedLimit = Math.min(
+    Math.max(1, Math.trunc(params.limitCount ?? CREATOR_SPACE_RECENT_TRANSACTIONS_LIMIT)),
+    CREATOR_SPACE_RECENT_TRANSACTIONS_LIMIT,
+  );
+  return results.slice(0, resolvedLimit);
 }
 
 export async function fetchCreatorHomeData(creator: Creator): Promise<CreatorHomeData> {

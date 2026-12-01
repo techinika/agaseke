@@ -16,12 +16,32 @@ import { GiveawayEntrySheet } from "@/features/giveaways";
 import { SupportSheet } from "@/features/support";
 import { formatMoney as formatCurrency } from "@/lib/format/money";
 
-export default function GiveawayDetailPage({ username, giveawayId }: { username: string; giveawayId: string }) {
+function parseEndDate(value: any): Date {
+  if (value instanceof Timestamp) return value.toDate();
+  if (typeof value?.toDate === "function") return value.toDate();
+  if (typeof value?._seconds === "number") return new Date(value._seconds * 1000);
+  if (typeof value?.seconds === "number") return new Date(value.seconds * 1000);
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? new Date(0) : parsed;
+}
+
+export default function GiveawayDetailPage({
+  username,
+  giveawayId,
+  initialGiveaway = null,
+  initialCreator = null,
+}: {
+  username: string;
+  giveawayId: string;
+  initialGiveaway?: Giveaway | null;
+  initialCreator?: any;
+}) {
   const pathname = usePathname();
   const { user: currentUser, profile, isLoggedIn } = useAuth();
-  const [loading, setLoading] = useState(true);
-  const [giveaway, setGiveaway] = useState<Giveaway | null>(null);
-  const [creatorData, setCreatorData] = useState<any>(null);
+  const hasInitial = Boolean(initialGiveaway && initialCreator);
+  const [loading, setLoading] = useState(!hasInitial);
+  const [giveaway, setGiveaway] = useState<Giveaway | null>(initialGiveaway);
+  const [creatorData, setCreatorData] = useState<any>(initialCreator);
   const [profileData, setProfileData] = useState<any>(null);
   const [isSupporter, setIsSupporter] = useState(false);
   const [userTotalSupport, setUserTotalSupport] = useState(0);
@@ -34,26 +54,28 @@ export default function GiveawayDetailPage({ username, giveawayId }: { username:
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const creatorRef = doc(db, "creators", username);
-        const creatorSnap = await getDoc(creatorRef);
-        if (!creatorSnap.exists()) {
-          setLoading(false);
-          return;
-        }
-        const cData = creatorSnap.data() as any;
-        setCreatorData(cData);
+        if (!hasInitial || refreshKey > 0) {
+          const creatorRef = doc(db, "creators", username);
+          const creatorSnap = await getDoc(creatorRef);
+          if (!creatorSnap.exists()) {
+            setLoading(false);
+            return;
+          }
+          const cData = creatorSnap.data() as any;
+          setCreatorData(cData);
 
-        const userRef = doc(db, "profiles", cData.uid);
-        const userSnap = await getDoc(userRef);
-        if (userSnap.exists()) setProfileData(userSnap.data());
+          const userRef = doc(db, "profiles", cData.uid);
+          const userSnap = await getDoc(userRef);
+          if (userSnap.exists()) setProfileData(userSnap.data());
 
-        const gRef = doc(db, "giveaways", giveawayId);
-        const gSnap = await getDoc(gRef);
-        if (!gSnap.exists()) {
-          setLoading(false);
-          return;
+          const gRef = doc(db, "giveaways", giveawayId);
+          const gSnap = await getDoc(gRef);
+          if (!gSnap.exists()) {
+            setLoading(false);
+            return;
+          }
+          setGiveaway({ id: gSnap.id, ...gSnap.data() } as Giveaway);
         }
-        setGiveaway({ id: gSnap.id, ...gSnap.data() } as Giveaway);
 
         if (currentUser?.uid) {
           const supportRef = collection(db, "supportedCreators");
@@ -84,7 +106,7 @@ export default function GiveawayDetailPage({ username, giveawayId }: { username:
       }
     };
     void fetchData();
-  }, [username, giveawayId, currentUser?.uid, refreshKey]);
+  }, [username, giveawayId, currentUser?.uid, refreshKey, hasInitial]);
 
   const canAccess = (g: Giveaway) => {
     if (g.access === "public") return true;
@@ -156,8 +178,10 @@ export default function GiveawayDetailPage({ username, giveawayId }: { username:
     );
   }
 
-  const endDate = giveaway.endDate instanceof Timestamp ? giveaway.endDate.toDate() : new Date(giveaway.endDate as any);
-  const isActive = endDate > new Date() && (giveaway.winners?.length || 0) === 0;
+  const endDate = parseEndDate(giveaway.endDate);
+  const winners = giveaway.winners ?? [];
+  const rewards = giveaway.rewards ?? [];
+  const isActive = endDate > new Date() && winners.length === 0;
   // eslint-disable-next-line react-hooks/purity
   const daysLeft = Math.ceil((endDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
   const accessible = canAccess(giveaway);
@@ -168,7 +192,7 @@ export default function GiveawayDetailPage({ username, giveawayId }: { username:
     <>
       <div className="max-w-3xl mx-auto px-6 py-8">
         <div className="flex items-center justify-between mb-8">
-          <Link href={`/${username}/giveaways`} className="flex min-h-11 items-center gap-2 text-muted-fg hover:text-fg transition">
+          <Link href={`/${username}?tab=giveaways`} className="flex min-h-11 items-center gap-2 text-muted-fg hover:text-fg transition">
             <ArrowLeft size={20} />
             <span className="font-medium">Back to Giveaways</span>
           </Link>
@@ -212,11 +236,11 @@ export default function GiveawayDetailPage({ username, giveawayId }: { username:
             <div className="flex items-center gap-6">
               <div className="flex items-center gap-2 text-sm text-muted-fg">
                 <Trophy size={16} className="text-brand-strong" />
-                <span className="font-bold tabular-nums">{giveaway.winners.length} / {giveaway.maxWinners} winners</span>
+                <span className="font-bold tabular-nums">{winners.length} / {giveaway.maxWinners} winners</span>
               </div>
               <div className="flex items-center gap-2 text-sm text-muted-fg">
                 <Users size={16} className="text-brand-strong" />
-                <span className="font-bold">{giveaway.winners.length > 0 ? "Completed" : "Open"}</span>
+                <span className="font-bold">{winners.length > 0 ? "Completed" : "Open"}</span>
               </div>
             </div>
 
@@ -234,7 +258,7 @@ export default function GiveawayDetailPage({ username, giveawayId }: { username:
             <div>
               <p className="text-xs font-bold text-muted-fg uppercase tracking-wider mb-3">Prizes</p>
               <div className="space-y-2">
-                {giveaway.rewards.map((r, i) => (
+                {rewards.map((r, i) => (
                   <div key={i} className="flex items-center gap-3 bg-surface-sunken p-3 rounded-control">
                     <Star size={16} className="text-warning" />
                     <span className="text-sm font-medium text-fg">{r.title}</span>
@@ -244,7 +268,7 @@ export default function GiveawayDetailPage({ username, giveawayId }: { username:
               </div>
             </div>
 
-            {giveaway.winners.length > 0 && (
+            {winners.length > 0 && (
               <button
                 type="button"
                 onClick={() => setShowWinners(true)}

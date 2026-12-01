@@ -1,15 +1,17 @@
 import PayoutPolicy from "@/components/pages/Legal/PayoutPolicyPage";
 import { Metadata } from "next";
+import { baseUrl } from "@/lib/baseUrl";
 
 export const metadata: Metadata = {
-  title: "Payout Policy | Agaseke for Creators",
+  title: "Payout Policy",
   description:
-    "Learn how and when creators receive their funds on Agaseke for Creators.",
+    "Learn how and when creators receive their funds on Agaseke.",
+  alternates: { canonical: "/payout-policy" },
   openGraph: {
-    title: "Payout Policy | Agaseke for Creators",
+    title: "Payout Policy | Agaseke",
     description:
-      "Learn how and when creators receive their funds on Agaseke for Creators.",
-    url: process.env.NEXT_PUBLIC_BASE_URL || "https://agaseke.me/payout-policy",
+      "Learn how and when creators receive their funds on Agaseke.",
+    url: `${baseUrl}/payout-policy`,
     siteName: "Agaseke",
     images: [
       {
@@ -22,9 +24,8 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Payout Policy | Agaseke for Creators",
-    description:
-      "Learn how and when creators receive their funds on Agaseke for Creators.",
+    title: "Payout Policy | Agaseke",
+    description: "Learn how and when creators receive their funds on Agaseke.",
     images: ["/agaseke.png"],
   },
 };

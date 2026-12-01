@@ -1,80 +1,80 @@
 import { MetadataRoute } from "next";
 import { adminDb } from "@/db/firebaseAdmin";
 import { baseUrl } from "@/lib/baseUrl";
+import { isGatedVisibility } from "@/lib/contentAccess";
 
 export const revalidate = 3600;
+
+const STATIC_LAST_MODIFIED = new Date("2026-11-01T00:00:00.000Z");
 
 const lastMod = (
   data:
     | { updatedAt?: { toDate?: () => Date }; createdAt?: { toDate?: () => Date } }
     | undefined,
-): Date => data?.updatedAt?.toDate?.() || data?.createdAt?.toDate?.() || new Date();
+): Date =>
+  data?.updatedAt?.toDate?.() ||
+  data?.createdAt?.toDate?.() ||
+  STATIC_LAST_MODIFIED;
 
 function getStaticPages(): MetadataRoute.Sitemap {
   return [
     {
       url: baseUrl,
-      lastModified: new Date(),
+      lastModified: STATIC_LAST_MODIFIED,
       changeFrequency: "daily",
       priority: 1,
     },
     {
       url: `${baseUrl}/explore`,
-      lastModified: new Date(),
+      lastModified: STATIC_LAST_MODIFIED,
       changeFrequency: "daily",
       priority: 0.9,
     },
     {
       url: `${baseUrl}/explore/posts`,
-      lastModified: new Date(),
+      lastModified: STATIC_LAST_MODIFIED,
       changeFrequency: "daily",
       priority: 0.9,
     },
     {
       url: `${baseUrl}/articles`,
-      lastModified: new Date(),
+      lastModified: STATIC_LAST_MODIFIED,
       changeFrequency: "daily",
       priority: 0.9,
     },
     {
       url: `${baseUrl}/help-center`,
-      lastModified: new Date(),
+      lastModified: STATIC_LAST_MODIFIED,
       changeFrequency: "monthly",
       priority: 0.5,
     },
     {
-      url: `${baseUrl}/login`,
-      lastModified: new Date(),
-      changeFrequency: "monthly",
-      priority: 0.3,
-    },
-    {
       url: `${baseUrl}/privacy`,
-      lastModified: new Date(),
+      lastModified: STATIC_LAST_MODIFIED,
       changeFrequency: "yearly",
       priority: 0.3,
     },
     {
       url: `${baseUrl}/terms`,
-      lastModified: new Date(),
+      lastModified: STATIC_LAST_MODIFIED,
       changeFrequency: "yearly",
       priority: 0.3,
     },
     {
       url: `${baseUrl}/payout-policy`,
-      lastModified: new Date(),
+      lastModified: STATIC_LAST_MODIFIED,
       changeFrequency: "yearly",
       priority: 0.3,
     },
     {
       url: `${baseUrl}/content-guidelines`,
-      lastModified: new Date(),
+      lastModified: STATIC_LAST_MODIFIED,
       changeFrequency: "yearly",
       priority: 0.3,
     },
     {
       url: `${baseUrl}/changelog`,
-      lastModified: new Date(),
+      lastModified: STATIC_LAST_MODIFIED,
       changeFrequency: "monthly",
       priority: 0.4,
     },
@@ -127,17 +127,27 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       adminDb
         .collection("creatorContent")
         .where("isPrivate", "==", false)
-        .select("creatorId", "type", "slug", "status", "updatedAt", "createdAt")
+        .select(
+          "creatorId",
+          "creatorUid",
+          "type",
+          "slug",
+          "status",
+          "visibility",
+          "isPrivate",
+          "updatedAt",
+          "createdAt",
+        )
         .get()
         .catch(() => null),
       adminDb
         .collection("giveaways")
-        .select("creatorId", "updatedAt", "createdAt")
+        .select("creatorId", "status", "updatedAt", "createdAt")
         .get()
         .catch(() => null),
       adminDb
         .collection("creatorGatherings")
-        .select("creatorId", "updatedAt", "createdAt")
+        .select("creatorId", "status", "updatedAt", "createdAt")
         .get()
         .catch(() => null),
     ]);
@@ -159,7 +169,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     if (contentSnap) {
       for (const doc of contentSnap.docs) {
         const data = doc.data();
-        if (data.status === "draft") continue;
+        if (data.status === "draft" || isGatedVisibility(data)) continue;
 
         if (data.type === "article" && data.slug) {
           entries.push({
@@ -171,7 +181,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
           continue;
         }
 
-        const username = uidToUsername.get(String(data.creatorId || ""));
+        const username =
+          uidToUsername.get(String(data.creatorId || "")) ||
+          uidToUsername.get(String(data.creatorUid || ""));
         if (!username) continue;
         entries.push({
           url: `${baseUrl}/${username}/community/${doc.id}`,
@@ -185,6 +197,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     if (giveawaySnap) {
       for (const doc of giveawaySnap.docs) {
         const data = doc.data();
+        if (data.status === "draft") continue;
         const username = uidToUsername.get(String(data.creatorId || ""));
         if (!username) continue;
         entries.push({
@@ -199,6 +212,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     if (gatheringSnap) {
       for (const doc of gatheringSnap.docs) {
         const data = doc.data();
+        if (data.status === "Cancelled" || data.status === "draft") continue;
         const username = uidToUsername.get(String(data.creatorId || ""));
         if (!username) continue;
         entries.push({

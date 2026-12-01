@@ -27,11 +27,18 @@ export const gatheringCreated: EmailService = {
     });
   },
   buildSubject(data) {
-    return `New gathering: ${data.gatheringTitle as string} by ${data.creatorName as string}`;
+    return `New gathering: ${String(data.gatheringTitle || "")} by ${String(data.creatorName || "")}`;
   },
   async buildTemplateData(data, env) {
     const handle = String(data.creatorHandle || "").trim();
     const branding = handle ? await fetchCreatorBranding(handle, env, data) : null;
+    const safeCreatorName = escapeHtml(String(data.creatorName || branding?.brandName || "Creator"));
+    const safeTitle = escapeHtml(String(data.gatheringTitle || ""));
+    const safeDesc = data.gatheringDescription ? escapeHtml(String(data.gatheringDescription)) : "";
+    const safeDate = escapeHtml(String(data.gatheringDate || ""));
+    const safeTime = escapeHtml(String(data.gatheringTime || ""));
+    const safeLocation = escapeHtml(String(data.gatheringLocation || ""));
+    const gatheringId = String(data.gatheringId || "").trim();
     return {
       headerColor: "#ea580c",
       headerTitle: branding ? escapeHtml(branding.brandName) : "New Event",
@@ -40,42 +47,50 @@ export const gatheringCreated: EmailService = {
             whiteLabel: true,
             brandName: branding.brandName,
             brandLogoUrl: branding.brandLogoUrl,
-            footerNote: `From ${escapeHtml(branding.brandName)}`,
+            footerNote: `From ${escapeHtml(branding.brandName)} · You are receiving this email because you supported ${escapeHtml(branding.brandName)}.`,
           }
         : {}),
-      title: `${data.creatorName as string} created a new gathering!`,
+      title: `${safeCreatorName} created a new gathering!`,
       body: `<table style="width:100%;border-collapse:collapse;margin:8px 0;">
-               <tr><td style="padding:6px 0;color:#888;vertical-align:top;">Event</td><td style="padding:6px 0;font-weight:600;">${data.gatheringTitle as string}</td></tr>
-               ${data.gatheringDescription ? `<tr><td style="padding:6px 0;color:#888;vertical-align:top;">About</td><td style="padding:6px 0;">${data.gatheringDescription as string}</td></tr>` : ""}
-               <tr><td style="padding:6px 0;color:#888;">Date</td><td style="padding:6px 0;">${data.gatheringDate as string}</td></tr>
-               <tr><td style="padding:6px 0;color:#888;">Time</td><td style="padding:6px 0;">${data.gatheringTime as string}</td></tr>
-               <tr><td style="padding:6px 0;color:#888;">Location</td><td style="padding:6px 0;">${data.gatheringLocation as string}</td></tr>
+               <tr><td style="padding:6px 0;color:#888;vertical-align:top;">Event</td><td style="padding:6px 0;font-weight:600;">${safeTitle}</td></tr>
+               ${safeDesc ? `<tr><td style="padding:6px 0;color:#888;vertical-align:top;">About</td><td style="padding:6px 0;">${safeDesc}</td></tr>` : ""}
+               <tr><td style="padding:6px 0;color:#888;">Date</td><td style="padding:6px 0;">${safeDate}</td></tr>
+               <tr><td style="padding:6px 0;color:#888;">Time</td><td style="padding:6px 0;">${safeTime}</td></tr>
+               <tr><td style="padding:6px 0;color:#888;">Location</td><td style="padding:6px 0;">${safeLocation}</td></tr>
              </table>`,
       ctaText: "View Event",
-      ctaUrl: `${data.appUrl}/${data.creatorHandle as string}/gatherings/${data.gatheringId as string}`,
+      ctaUrl: `${data.appUrl}/${encodeURIComponent(handle)}/gatherings/${encodeURIComponent(gatheringId)}`,
     };
   },
 };
 
 export const gatheringRsvp: EmailService = {
   purpose: "gathering_rsvp",
-  async resolveRecipients(data) {
-    const email = await fetchCreatorEmail(data.creatorId as string, data.env as Env);
+  async resolveRecipients(data, env) {
+    const email = await fetchCreatorEmail(
+      String(data.creatorId || ""),
+      env || (data.env as Env),
+      typeof data.creatorHandle === "string" ? data.creatorHandle : undefined,
+    );
     return { to: email };
   },
   buildSubject(data) {
-    return `New RSVP: ${data.supporterName as string} for "${data.gatheringTitle as string}"`;
+    return `New RSVP: ${String(data.supporterName || "Supporter")} for "${String(data.gatheringTitle || "")}"`;
   },
   async buildTemplateData(data) {
+    const safeSupporterName = escapeHtml(String(data.supporterName || "Supporter"));
+    const safeSupporterEmail = escapeHtml(String(data.supporterEmail || ""));
+    const safeTitle = escapeHtml(String(data.gatheringTitle || ""));
+    const safeDate = escapeHtml(String(data.gatheringDate || ""));
     return {
       headerColor: "#059669",
       headerTitle: "New RSVP",
-      title: `${data.supporterName as string} RSVP'd to "${data.gatheringTitle as string}"`,
+      title: `${safeSupporterName} RSVP'd to "${safeTitle}"`,
       body: `<table style="width:100%;border-collapse:collapse;margin:8px 0;">
-               <tr><td style="padding:6px 0;color:#888;">Supporter</td><td style="padding:6px 0;font-weight:600;">${data.supporterName as string}</td></tr>
-               <tr><td style="padding:6px 0;color:#888;">Email</td><td style="padding:6px 0;">${data.supporterEmail as string}</td></tr>
-               <tr><td style="padding:6px 0;color:#888;">Event</td><td style="padding:6px 0;">${data.gatheringTitle as string}</td></tr>
-               <tr><td style="padding:6px 0;color:#888;">Date</td><td style="padding:6px 0;">${data.gatheringDate as string}</td></tr>
+               <tr><td style="padding:6px 0;color:#888;">Supporter</td><td style="padding:6px 0;font-weight:600;">${safeSupporterName}</td></tr>
+               <tr><td style="padding:6px 0;color:#888;">Email</td><td style="padding:6px 0;">${safeSupporterEmail}</td></tr>
+               <tr><td style="padding:6px 0;color:#888;">Event</td><td style="padding:6px 0;">${safeTitle}</td></tr>
+               <tr><td style="padding:6px 0;color:#888;">Date</td><td style="padding:6px 0;">${safeDate}</td></tr>
              </table>`,
       ctaText: "View Attendees",
       ctaUrl: `${data.appUrl}/creator/gatherings`,
@@ -99,11 +114,16 @@ export const gatheringCheckin: EmailService = {
     });
   },
   buildSubject(data) {
-    return `Checked In: ${data.eventTitle as string}`;
+    return `Checked In: ${String(data.eventTitle || "")}`;
   },
   async buildTemplateData(data, env) {
     const handle = String(data.creatorHandle || "").trim();
     const branding = handle ? await fetchCreatorBranding(handle, env, data) : null;
+    const safeEventTitle = escapeHtml(String(data.eventTitle || ""));
+    const safeCreatorName = escapeHtml(String(data.creatorName || branding?.brandName || "the organizer"));
+    const safeEventDate = escapeHtml(String(data.eventDate || ""));
+    const safeEventTime = escapeHtml(String(data.eventTime || ""));
+    const safeEventLocation = escapeHtml(String(data.eventLocation || ""));
     return {
       headerColor: "#059669",
       headerTitle: branding ? escapeHtml(branding.brandName) : "Checked In",
@@ -112,16 +132,16 @@ export const gatheringCheckin: EmailService = {
             whiteLabel: true,
             brandName: branding.brandName,
             brandLogoUrl: branding.brandLogoUrl,
-            footerNote: `From ${escapeHtml(branding.brandName)}`,
+            footerNote: `From ${escapeHtml(branding.brandName)} · You are receiving this email because you registered for an event by ${escapeHtml(branding.brandName)}.`,
           }
         : {}),
-      title: `You're checked in to ${data.eventTitle as string}!`,
-      body: `<p>You've been checked in by ${data.creatorName as string}.</p>
+      title: `You're checked in to ${safeEventTitle}!`,
+      body: `<p>You've been checked in by ${safeCreatorName}.</p>
              <table style="width:100%;border-collapse:collapse;margin:8px 0;">
-               <tr><td style="padding:6px 0;color:#888;">Event</td><td style="padding:6px 0;font-weight:600;">${data.eventTitle as string}</td></tr>
-               <tr><td style="padding:6px 0;color:#888;">Date</td><td style="padding:6px 0;">${data.eventDate as string}</td></tr>
-               <tr><td style="padding:6px 0;color:#888;">Time</td><td style="padding:6px 0;">${data.eventTime as string}</td></tr>
-               <tr><td style="padding:6px 0;color:#888;">Location</td><td style="padding:6px 0;">${data.eventLocation as string}</td></tr>
+               <tr><td style="padding:6px 0;color:#888;">Event</td><td style="padding:6px 0;font-weight:600;">${safeEventTitle}</td></tr>
+               <tr><td style="padding:6px 0;color:#888;">Date</td><td style="padding:6px 0;">${safeEventDate}</td></tr>
+               <tr><td style="padding:6px 0;color:#888;">Time</td><td style="padding:6px 0;">${safeEventTime}</td></tr>
+               <tr><td style="padding:6px 0;color:#888;">Location</td><td style="padding:6px 0;">${safeEventLocation}</td></tr>
              </table>
              <p>Enjoy the event!</p>`,
     };
@@ -144,11 +164,14 @@ export const gatheringDeclined: EmailService = {
     });
   },
   buildSubject(data) {
-    return `Check-in Update for ${data.eventTitle as string}`;
+    return `Check-in Update for ${String(data.eventTitle || "")}`;
   },
   async buildTemplateData(data, env) {
     const handle = String(data.creatorHandle || "").trim();
     const branding = handle ? await fetchCreatorBranding(handle, env, data) : null;
+    const safeEventTitle = escapeHtml(String(data.eventTitle || ""));
+    const safeNote = data.note ? escapeHtml(String(data.note)) : "";
+    const safeCreatorName = escapeHtml(String(data.creatorName || branding?.brandName || "the organizer"));
     return {
       headerColor: "#dc2626",
       headerTitle: branding ? escapeHtml(branding.brandName) : "Check-in Declined",
@@ -157,13 +180,13 @@ export const gatheringDeclined: EmailService = {
             whiteLabel: true,
             brandName: branding.brandName,
             brandLogoUrl: branding.brandLogoUrl,
-            footerNote: `From ${escapeHtml(branding.brandName)}`,
+            footerNote: `From ${escapeHtml(branding.brandName)} · You are receiving this email because you registered for an event by ${escapeHtml(branding.brandName)}.`,
           }
         : {}),
-      title: `Check-in declined for ${data.eventTitle as string}`,
-      body: `<p>Your check-in for <strong>${data.eventTitle as string}</strong> was declined.</p>
-             ${data.note ? `<p><strong>Reason:</strong><br>${data.note as string}</p>` : ""}
-             <p>If you believe this is a mistake, please contact ${data.creatorName as string} directly.</p>`,
+      title: `Check-in declined for ${safeEventTitle}`,
+      body: `<p>Your check-in for <strong>${safeEventTitle}</strong> was declined.</p>
+             ${safeNote ? `<p><strong>Reason:</strong><br>${safeNote}</p>` : ""}
+             <p>If you believe this is a mistake, please contact ${safeCreatorName} directly.</p>`,
     };
   },
 };
@@ -184,11 +207,12 @@ export const gatheringUndo: EmailService = {
     });
   },
   buildSubject(data) {
-    return `Check-in Status Updated: ${data.eventTitle as string}`;
+    return `Check-in Status Updated: ${String(data.eventTitle || "")}`;
   },
   async buildTemplateData(data, env) {
     const handle = String(data.creatorHandle || "").trim();
     const branding = handle ? await fetchCreatorBranding(handle, env, data) : null;
+    const safeEventTitle = escapeHtml(String(data.eventTitle || ""));
     return {
       headerColor: "#6b7280",
       headerTitle: branding ? escapeHtml(branding.brandName) : "Check-in Reverted",
@@ -197,11 +221,11 @@ export const gatheringUndo: EmailService = {
             whiteLabel: true,
             brandName: branding.brandName,
             brandLogoUrl: branding.brandLogoUrl,
-            footerNote: `From ${escapeHtml(branding.brandName)}`,
+            footerNote: `From ${escapeHtml(branding.brandName)} · You are receiving this email because you registered for an event by ${escapeHtml(branding.brandName)}.`,
           }
         : {}),
-      title: `Check-in status updated for ${data.eventTitle as string}`,
-      body: `<p>Your check-in for <strong>${data.eventTitle as string}</strong> has been reverted.</p>
+      title: `Check-in status updated for ${safeEventTitle}`,
+      body: `<p>Your check-in for <strong>${safeEventTitle}</strong> has been reverted.</p>
              <p>Your status is now <strong>Pending</strong>.</p>`,
     };
   },

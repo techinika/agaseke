@@ -19,14 +19,27 @@ import { downloadProduct } from "@/lib/downloadProduct";
 const platformSharePercentage = Number(process.env.NEXT_PUBLIC_PLATFORM_SHARE) || 0.1;
 const PAID_ORDER_STATUSES = new Set(["paid", "processing", "shipped", "delivered"]);
 
-export default function ProductDetailPage({ username, productId }: { username: string; productId: string }) {
+export default function ProductDetailPage({
+  username,
+  productId,
+  initialProduct = null,
+  initialCreator = null,
+}: {
+  username: string;
+  productId: string;
+  initialProduct?: Product | null;
+  initialCreator?: any;
+}) {
   const pathname = usePathname();
   const { user: currentUser, isLoggedIn } = useAuth();
-  const [loading, setLoading] = useState(true);
-  const [product, setProduct] = useState<Product | null>(null);
-  const [creatorData, setCreatorData] = useState<any>(null);
+  const hasInitial = Boolean(initialProduct && initialCreator);
+  const [loading, setLoading] = useState(!hasInitial);
+  const [product, setProduct] = useState<Product | null>(initialProduct);
+  const [creatorData, setCreatorData] = useState<any>(initialCreator);
   const [quantity, setQuantity] = useState(1);
-  const [selectedSize, setSelectedSize] = useState<string | undefined>();
+  const [selectedSize, setSelectedSize] = useState<string | undefined>(
+    initialProduct?.sizes?.[0],
+  );
   const [isPurchased, setIsPurchased] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [checkoutPaid, setCheckoutPaid] = useState(false);
@@ -36,24 +49,26 @@ export default function ProductDetailPage({ username, productId }: { username: s
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const creatorRef = doc(db, "creators", username);
-        const creatorSnap = await getDoc(creatorRef);
-        if (!creatorSnap.exists()) {
-          setLoading(false);
-          return;
-        }
-        setCreatorData(creatorSnap.data());
+        if (!hasInitial) {
+          const creatorRef = doc(db, "creators", username);
+          const creatorSnap = await getDoc(creatorRef);
+          if (!creatorSnap.exists()) {
+            setLoading(false);
+            return;
+          }
+          setCreatorData(creatorSnap.data());
 
-        const prodRef = doc(db, "storeProducts", productId);
-        const prodSnap = await getDoc(prodRef);
-        if (!prodSnap.exists()) {
-          setLoading(false);
-          return;
+          const prodRef = doc(db, "storeProducts", productId);
+          const prodSnap = await getDoc(prodRef);
+          if (!prodSnap.exists()) {
+            setLoading(false);
+            return;
+          }
+          const p = { id: prodSnap.id, ...prodSnap.data() } as Product;
+          setProduct(p);
+          setSelectedSize(p.sizes?.[0]);
+          setImgError(false);
         }
-        const p = { id: prodSnap.id, ...prodSnap.data() } as Product;
-        setProduct(p);
-        setSelectedSize(p.sizes?.[0]);
-        setImgError(false);
 
         if (currentUser?.uid) {
           const ordersRef = collection(db, "storeOrders");
@@ -79,7 +94,7 @@ export default function ProductDetailPage({ username, productId }: { username: s
       }
     };
     void fetchData();
-  }, [username, productId, currentUser?.uid]);
+  }, [username, productId, currentUser?.uid, hasInitial]);
 
   const getItemPrice = useCallback((item: CartItem) => {
     let price = getProductPrice(item.product) * item.quantity;
@@ -145,7 +160,7 @@ export default function ProductDetailPage({ username, productId }: { username: s
       <div className="mx-auto max-w-5xl px-4 py-6 pb-28 sm:px-6 sm:py-8 md:pb-12">
         <div className="mb-6 flex items-center justify-between gap-4">
           <Link
-            href={`/${username}/store`}
+            href={`/${username}?tab=store`}
             className="flex min-h-11 items-center gap-2 text-label font-semibold text-muted-fg transition hover:text-fg"
           >
             <ArrowLeft className="size-4" aria-hidden="true" />

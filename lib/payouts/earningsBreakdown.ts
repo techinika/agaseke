@@ -25,7 +25,32 @@ export interface EarningsBreakdown {
   sources: EarningsSourceSummary[];
 }
 
-const SUCCESSFUL_STATUSES = new Set(["successful", "success", "paid", "completed", "applied"]);
+export const SUCCESSFUL_TRANSACTION_STATUSES = new Set([
+  "successful",
+  "success",
+  "paid",
+  "completed",
+  "applied",
+]);
+
+export function isSuccessfulTransactionStatus(status: unknown): boolean {
+  if (typeof status !== "string") return false;
+  return SUCCESSFUL_TRANSACTION_STATUSES.has(status.trim().toLowerCase());
+}
+
+/**
+ * Collections such as `creatorIncome`, `sales`, and `ticketSales` are created
+ * by payment callbacks on settlement and legacy docs may omit `status`.
+ * Treat missing/blank `status` as settled while rejecting explicit non-successful
+ * statuses (e.g. pending, failed, cancelled, refunded, reversed).
+ */
+export function isSuccessfulOrUnsetStatus(status: unknown): boolean {
+  if (status === undefined || status === null) return true;
+  if (typeof status !== "string") return false;
+  const trimmed = status.trim().toLowerCase();
+  if (!trimmed) return true;
+  return SUCCESSFUL_TRANSACTION_STATUSES.has(trimmed);
+}
 
 function roundCurrency(amount: number, currency: string): number {
   const decimals = currency === "USD" || currency === "EUR" || currency === "GBP" ? 2 : 0;
@@ -47,9 +72,16 @@ export function classifyIncomeSource(doc: Record<string, unknown>): EarningsSour
   const reason = String(doc.reason || "").trim().toLowerCase();
   if (reason === "community_subscription" || reason === "community") return "community";
   if (reason === "support" || reason === "gift") return "support";
-  if (reason === "store" || reason === "store_sale" || reason === "store_order") return "store";
-  if (reason === "booking") return "booking";
-  if (reason === "gathering") return "gathering";
+  if (
+    reason === "store" ||
+    reason === "store_sale" ||
+    reason === "store_order" ||
+    reason === "product_sale"
+  ) {
+    return "store";
+  }
+  if (reason === "booking" || reason === "booking_payment") return "booking";
+  if (reason === "gathering" || reason === "gathering_ticket") return "gathering";
   if (reason === "referral_commission" || reason === "referral") return "referral";
 
   if (doc.communitySubscriptionId || doc.communityTierId) return "community";
@@ -77,24 +109,39 @@ export function computeEarningsBreakdown(params: {
     other: {},
   };
 
+  const successfulTxRefs = new Set<string>();
+  const nonSuccessfulTxRefs = new Set<string>();
+  for (const tx of params.transactionDocs ?? []) {
+    const ref = String(tx.ref || tx.txRef || tx.id || "").trim();
+    if (!ref) continue;
+    if (isSuccessfulTransactionStatus(tx.status)) {
+      successfulTxRefs.add(ref);
+    } else {
+      nonSuccessfulTxRefs.add(ref);
+    }
+  }
+
   const recordedNonReferralRefs = new Set<string>();
 
   for (const doc of params.incomeDocs) {
+    if (!isSuccessfulOrUnsetStatus(doc.status)) continue;
+
+    const ref = String(doc.txRef || doc.ref || doc.id || "").trim();
+    if (ref && nonSuccessfulTxRefs.has(ref) && !successfulTxRefs.has(ref)) continue;
+
     const source = classifyIncomeSource(doc);
     const currency = resolveHistoricalCurrency(doc);
     const amount = Number(doc.amount ?? 0);
     if (!Number.isFinite(amount) || amount <= 0) continue;
 
     addCurrencyAmount(bySource[source], currency, amount);
-    const ref = String(doc.txRef || doc.ref || doc.id || "").trim();
     if (ref && source !== "referral") {
       recordedNonReferralRefs.add(ref);
     }
   }
 
   for (const tx of params.transactionDocs ?? []) {
-    const status = String(tx.status || "").trim().toLowerCase();
-    if (!SUCCESSFUL_STATUSES.has(status)) continue;
+    if (!isSuccessfulTransactionStatus(tx.status)) continue;
 
     const ref = String(tx.ref || tx.txRef || tx.id || "").trim();
     if (ref && recordedNonReferralRefs.has(ref)) continue;

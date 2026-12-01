@@ -1,16 +1,18 @@
 import JsonLd from "@/components/seo/JsonLd";
 import { getGiveawaySchema, getBreadcrumbSchema } from "@/lib/schemas";
-import { baseUrl } from "@/lib/baseUrl";
 
 interface GiveawaySchemaProps {
   title: string;
   description: string;
   url: string;
   organizerName: string;
+  organizerHandle?: string;
   organizerUrl?: string;
   startDate?: Date;
   endDate?: Date;
   prizeValue?: number;
+  currency?: string;
+  image?: string;
 }
 
 export default function GiveawaySchema({
@@ -18,37 +20,48 @@ export default function GiveawaySchema({
   description,
   url,
   organizerName,
+  organizerHandle,
   organizerUrl,
   startDate,
   endDate,
   prizeValue,
+  currency = "RWF",
+  image,
 }: GiveawaySchemaProps) {
-  const giveaways = [
+  const resolvedHandle =
+    organizerHandle ||
+    organizerUrl?.replace(/^https?:\/\/[^/]+/, "").replace(/^\//, "") ||
+    "";
+  const resolvedOrganizerPath =
+    organizerUrl || (resolvedHandle ? `/${resolvedHandle}` : "/explore");
+
+  const giveawayEvent = getGiveawaySchema(
+    title,
+    description,
+    organizerName,
+    resolvedOrganizerPath,
+    startDate,
+    endDate,
+    prizeValue,
+    currency,
+    image,
+    url,
+  );
+
+  const breadcrumbs = getBreadcrumbSchema([
+    { name: "Home", url: "/" },
+    { name: organizerName, url: resolvedOrganizerPath },
     {
-      ...getGiveawaySchema(
-        title,
-        description,
-        organizerName,
-        `${baseUrl}${organizerUrl || `/${organizerName}`}`,
-        startDate || new Date(),
-        endDate || new Date(),
-        prizeValue
-      ),
-      url: `${baseUrl}${url}`,
+      name: "Giveaways",
+      url: resolvedHandle ? `/${resolvedHandle}?tab=giveaways` : resolvedOrganizerPath,
     },
-    getBreadcrumbSchema([
-      { name: "Home", url: "/" },
-      { name: organizerName, url: organizerUrl || `/${organizerName}` },
-      { name: "Giveaways", url: `${organizerUrl || `/${organizerName}`}/giveaways` },
-      { name: title, url },
-    ]),
-  ];
+    { name: title, url },
+  ]);
 
   return (
     <>
-      {giveaways.map((data, index) => (
-        <JsonLd key={index} data={data} />
-      ))}
+      <JsonLd data={giveawayEvent} />
+      <JsonLd data={breadcrumbs} />
     </>
   );
 }

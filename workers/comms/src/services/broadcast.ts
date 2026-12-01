@@ -69,7 +69,7 @@ export const broadcast: EmailService = {
         ...(safeCtaUrl && rawCtaText
           ? { ctaText: escapeHtml(rawCtaText), ctaUrl: safeCtaUrl }
           : {}),
-        footerNote: `From ${safeBrandName} · You received this update because you support ${safeBrandName}.`,
+        footerNote: `From ${safeBrandName} · You are receiving this email because you supported ${safeBrandName}.`,
       };
     }
 
@@ -84,7 +84,7 @@ export const broadcast: EmailService = {
         ? { ctaText: escapeHtml(rawCtaText), ctaUrl: safeCtaUrl }
         : {}),
       footerNote: safeSenderName
-        ? `You received this update because you support ${safeSenderName} on Agaseke.`
+        ? `You are receiving this email because you supported ${safeSenderName} on Agaseke.`
         : `You received this because you're part of the Agaseke community.`,
     };
   },

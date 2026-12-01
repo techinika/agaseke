@@ -63,17 +63,33 @@ export async function handleDownload(
 
   const fileUrl = product.fileUrl as string | undefined;
   const publicId = product.publicId as string | undefined;
-  const fileName = (product.fileName as string) || (product.name as string) || "download";
+  const rawFileName = (product.fileName as string) || (product.name as string) || "download";
+  const safeFileName = rawFileName
+    .replace(/[\r\n\x00-\x1f\x7f"\\\/]/g, "_")
+    .trim()
+    .slice(0, 180) || "download";
 
   let storagePath = "";
   if (publicId) {
     storagePath = publicId;
   } else if (fileUrl) {
-    const urlObj = new URL(fileUrl);
-    storagePath = urlObj.pathname.replace(/^\//, "");
+    try {
+      const urlObj = new URL(fileUrl);
+      storagePath = decodeURIComponent(urlObj.pathname).replace(/^\/+/, "");
+    } catch {
+      storagePath = "";
+    }
   }
 
-  if (!storagePath) {
+  const isInvalidStoragePath =
+    !storagePath ||
+    storagePath.length > 1024 ||
+    storagePath.startsWith("/") ||
+    storagePath.includes("..") ||
+    storagePath.includes("\\") ||
+    /[\x00-\x1f\x7f]/.test(storagePath);
+
+  if (isInvalidStoragePath) {
     return new Response(JSON.stringify({ error: "Product file not found on storage" }), {
       status: 404,
       headers: { "content-type": "application/json" },
@@ -89,19 +105,20 @@ export async function handleDownload(
       });
     }
 
-    const contentType = object.httpMetadata?.contentType || object.httpMetadata?.contentType || "application/octet-stream";
-    const disposition = `attachment; filename="${fileName}"`;
+    const contentType = object.httpMetadata?.contentType || "application/octet-stream";
+    const disposition = `attachment; filename="${safeFileName}"`;
 
     await logActivity(env, "info", "store", `Download served for product=${productId}`, {
       uid,
       productId,
-      fileName,
+      fileName: safeFileName,
     });
 
     return new Response(object.body, {
       headers: {
         "content-type": contentType,
         "content-disposition": disposition,
+        "x-content-type-options": "nosniff",
         "cache-control": "no-store, max-age=0",
       },
     });

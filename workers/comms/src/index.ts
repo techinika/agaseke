@@ -11,6 +11,9 @@ import { deferAudit, drainPending, flushPending } from "./audit";
 import { logEmailSend } from "./logger";
 import type { MessageBatch, ExecutionContext, ScheduledController } from "@cloudflare/workers-types";
 import { sendBookingReminders } from "./services/bookingReminder";
+import { timingSafeEqualString, verifyAwsSnsSignature } from "./snsVerify";
+import { escapeHtml, stripHeaderNewlines } from "./services/sanitize";
+import { fetchCreatorEmail, fetchCreatorRecord, isAdminUser } from "./services/helpers";
 
 function getClientIp(request: Request): string {
   return request.headers.get("CF-Connecting-IP") ||
@@ -18,7 +21,12 @@ function getClientIp(request: Request): string {
     "unknown";
 }
 
-function isRateLimited(request: Request, maxRequests = 30, windowMs = 60000): Response | null {
+function isRateLimited(
+  request: Request,
+  maxRequests = 30,
+  windowMs = 60000,
+  origin?: string | null,
+): Response | null {
   const ip = getClientIp(request);
   const path = new URL(request.url).pathname;
   const result = checkRateLimit(`${ip}:${path}`, maxRequests, windowMs);
@@ -28,6 +36,7 @@ function isRateLimited(request: Request, maxRequests = 30, windowMs = 60000): Re
       headers: {
         "content-type": "application/json",
         "retry-after": String(Math.ceil((result.resetAt - Date.now()) / 1000)),
+        ...corsHeaders(origin || null),
       },
     });
   }
@@ -57,6 +66,213 @@ const BATCH_SIZE = 100;
 const SEND_CONCURRENCY = 8;
 
 const BULK_PURPOSES = new Set(["broadcast", "message_digest", "content_new"]);
+
+const ADMIN_ONLY_PURPOSES = new Set<EmailPurpose>([
+  "verification_feedback",
+  "payout_processed",
+]);
+
+const SERVER_ONLY_PURPOSES = new Set<EmailPurpose>([
+  "welcome_creator",
+  "profile_live",
+  "verification_request",
+  "booking_request",
+  "message_digest",
+  "store_order",
+  "support_thank_you",
+  "content_comment",
+  "content_likes_milestone",
+  "booking_reminder",
+  "subscription_renewal_reminder",
+]);
+
+const CREATOR_OWNED_PURPOSES = new Set<EmailPurpose>([
+  "content_new",
+  "gathering_created",
+  "gathering_checkin",
+  "gathering_declined",
+  "gathering_undo",
+  "booking_response",
+  "booking_cancelled",
+  "store_status",
+  "withdrawal_request",
+]);
+
+const SUPPORTER_TO_CREATOR_PURPOSES = new Set<EmailPurpose>([
+  "gathering_rsvp",
+  "message_new",
+  "support_received",
+]);
+
+async function authorizeCommsRequest(
+  env: Env,
+  auth: { uid: string; email: string | null; isAdmin: boolean },
+  req: Partial<CommsRequest>,
+  origin: string | null,
+): Promise<{ req: CommsRequest } | Response> {
+  const purpose = req.purpose as EmailPurpose;
+  const service = getService(purpose);
+  if (!service) {
+    return badRequest(`Unknown purpose: ${String(req.purpose)}`, origin);
+  }
+
+  const rawData =
+    req.data && typeof req.data === "object" && !Array.isArray(req.data)
+      ? { ...req.data }
+      : null;
+  if (!rawData) {
+    return badRequest("Missing required fields: purpose, data", origin);
+  }
+
+  // Strip internal trust marker from any external payload first
+  delete rawData.__trustedInternal;
+
+  if (auth.uid === "internal") {
+    rawData.__trustedInternal = true;
+    return {
+      req: {
+        purpose,
+        to: req.to || "",
+        cc: req.cc,
+        bcc: req.bcc,
+        data: rawData,
+      },
+    };
+  }
+
+  const isAdmin = auth.isAdmin || (await isAdminUser(auth.uid, env));
+
+  // Platform-wide broadcasts require admin privileges; creator broadcasts require creator ownership
+  const requestedHandle =
+    typeof rawData.creatorHandle === "string"
+      ? rawData.creatorHandle.trim().replace(/^@+/, "")
+      : "";
+
+  if (ADMIN_ONLY_PURPOSES.has(purpose) || (purpose === "broadcast" && !requestedHandle)) {
+    if (!isAdmin) {
+      return json({ error: "Insufficient permissions" }, 403, origin);
+    }
+    return {
+      req: {
+        purpose,
+        to: req.to || "",
+        cc: req.cc,
+        bcc: req.bcc,
+        data: rawData,
+      },
+    };
+  }
+
+  if (SERVER_ONLY_PURPOSES.has(purpose)) {
+    if (!isAdmin) {
+      return json({ error: "Insufficient permissions" }, 403, origin);
+    }
+    return {
+      req: {
+        purpose,
+        to: req.to || "",
+        cc: req.cc,
+        bcc: req.bcc,
+        data: rawData,
+      },
+    };
+  }
+
+  // Non-admin user requests must never override cc/bcc lists
+  const sanitizedReq: CommsRequest = {
+    purpose,
+    to: req.to || "",
+    data: rawData,
+  };
+
+  if (purpose === "welcome_user") {
+    const requestedEmail =
+      typeof rawData.email === "string" ? rawData.email.trim().toLowerCase() : "";
+    if (!auth.email || !requestedEmail || requestedEmail !== auth.email.trim().toLowerCase()) {
+      return json({ error: "Insufficient permissions" }, 403, origin);
+    }
+    return { req: sanitizedReq };
+  }
+
+  if (CREATOR_OWNED_PURPOSES.has(purpose) || (purpose === "broadcast" && requestedHandle)) {
+    if (isAdmin) {
+      return { req: sanitizedReq };
+    }
+
+    const requestedCreatorId =
+      typeof rawData.creatorId === "string" ? rawData.creatorId.trim() : "";
+
+    let creatorRecord = requestedHandle
+      ? await fetchCreatorRecord(env, { creatorHandle: requestedHandle })
+      : null;
+
+    if (!creatorRecord) {
+      creatorRecord = await fetchCreatorRecord(env, { creatorUid: auth.uid });
+    }
+
+    if (!creatorRecord || creatorRecord.uid !== auth.uid) {
+      return json({ error: "Insufficient permissions" }, 403, origin);
+    }
+
+    if (
+      requestedCreatorId &&
+      requestedCreatorId !== auth.uid &&
+      requestedCreatorId !== creatorRecord.handle
+    ) {
+      return json({ error: "Insufficient permissions" }, 403, origin);
+    }
+
+    if (!requestedHandle && creatorRecord.handle) {
+      rawData.creatorHandle = creatorRecord.handle;
+    }
+
+    if (purpose === "withdrawal_request") {
+      rawData.creatorEmail = auth.email || creatorRecord.email || "";
+    }
+
+    return { req: sanitizedReq };
+  }
+
+  if (SUPPORTER_TO_CREATOR_PURPOSES.has(purpose)) {
+    const requestedUid =
+      typeof rawData.creatorUid === "string"
+        ? rawData.creatorUid.trim()
+        : typeof rawData.creatorId === "string"
+          ? rawData.creatorId.trim()
+          : "";
+
+    let creatorRecord = requestedHandle
+      ? await fetchCreatorRecord(env, { creatorHandle: requestedHandle })
+      : null;
+
+    if (!creatorRecord && requestedUid) {
+      creatorRecord = await fetchCreatorRecord(env, {
+        creatorHandle: requestedUid,
+        creatorUid: requestedUid,
+      });
+    }
+
+    if (!creatorRecord || !creatorRecord.uid) {
+      return json({ error: "Creator not found" }, 404, origin);
+    }
+
+    const canonicalEmail = await fetchCreatorEmail(
+      creatorRecord.uid,
+      env,
+      creatorRecord.handle,
+    );
+    if (!canonicalEmail) {
+      return json({ error: "Creator contact unavailable" }, 404, origin);
+    }
+
+    rawData.creatorUid = creatorRecord.uid;
+    rawData.creatorHandle = creatorRecord.handle;
+    rawData.creatorEmail = canonicalEmail;
+    return { req: sanitizedReq };
+  }
+
+  return json({ error: "Insufficient permissions" }, 403, origin);
+}
 
 function chunk<T>(arr: T[], size: number): T[][] {
   const result: T[][] = [];
@@ -172,8 +388,9 @@ async function sendEmailBatch(
   const rawHtml = renderEmailHtml(templateData, appUrl, env.ASSETS_URL || appUrl);
   const rawText = renderEmailText(templateData.body, appUrl, {
     whiteLabel: templateData.whiteLabel,
+    footerNote: templateData.footerNote,
   });
-  const rawSubject = subject;
+  const rawSubject = stripHeaderNewlines(subject);
 
   let sentCount = 0;
   let lastId: string | undefined;
@@ -183,12 +400,16 @@ async function sendEmailBatch(
     const info = recipientMeta[email] ?? {};
     const name = info.name || email.split("@")[0] || "there";
     const handle = info.handle || creatorHandle;
+    const safeHtmlName = escapeHtml(name);
+    const safeHtmlHandle = escapeHtml(handle);
 
     return {
       email,
       name,
-      subject: rawSubject.replace(/\[NAME\]/g, name).replace(/\[HANDLE\]/g, handle),
-      html: rawHtml.replace(/\[NAME\]/g, name).replace(/\[HANDLE\]/g, handle),
+      subject: stripHeaderNewlines(
+        rawSubject.replace(/\[NAME\]/g, name).replace(/\[HANDLE\]/g, handle),
+      ),
+      html: rawHtml.replace(/\[NAME\]/g, safeHtmlName).replace(/\[HANDLE\]/g, safeHtmlHandle),
       text: rawText.replace(/\[NAME\]/g, name).replace(/\[HANDLE\]/g, handle),
     };
   });
@@ -253,8 +474,6 @@ async function sendEmail(
     }
     console.error("[comms] No recipients resolved", {
       purpose: req.purpose,
-      data: req.data,
-      addresses,
       hasQueue: Boolean(env.AGASEKE_EMAIL_QUEUE),
     });
     throw new Error("No recipients resolved");
@@ -320,6 +539,22 @@ async function handleWebhook(request: Request, env: Env): Promise<Response> {
     return json({ error: "Invalid JSON" }, 400);
   }
 
+  const url = new URL(request.url);
+  const providedSecret =
+    request.headers.get("X-Webhook-Secret") || url.searchParams.get("secret") || "";
+
+  let authorized = false;
+  if (env.COMMS_WEBHOOK_SECRET && providedSecret) {
+    authorized = timingSafeEqualString(providedSecret, env.COMMS_WEBHOOK_SECRET);
+  }
+  if (!authorized && typeof payload.Signature === "string" && typeof payload.SigningCertURL === "string") {
+    authorized = await verifyAwsSnsSignature(payload);
+  }
+
+  if (!authorized) {
+    return json({ error: "Unauthorized webhook payload" }, 401);
+  }
+
   const type = String(payload.Type || "Notification");
   const messageId = (payload.MessageId as string) || "";
 
@@ -327,7 +562,7 @@ async function handleWebhook(request: Request, env: Env): Promise<Response> {
     fields: {
       type: { stringValue: type },
       messageId: { stringValue: messageId },
-      data: { stringValue: JSON.stringify(payload) },
+      data: { stringValue: JSON.stringify(payload).slice(0, 50_000) },
       receivedAt: { stringValue: new Date().toISOString() },
     },
   }).catch((err: unknown) => {
@@ -364,34 +599,38 @@ export default {
       }
 
       if (url.pathname === "/webhook") {
-        const limited = isRateLimited(request, 30, 60000);
+        const limited = isRateLimited(request, 30, 60000, origin);
         if (limited) return limited;
         return handleWebhook(request, env);
       }
 
       try {
-        const limited = isRateLimited(request, 20, 60000);
+        const limited = isRateLimited(request, 20, 60000, origin);
         if (limited) return limited;
         const internalAuth = request.headers.get("X-Internal-Auth");
-        const auth =
+        const isInternal = Boolean(
           internalAuth &&
           env.INTERNAL_AUTH_SECRET &&
-          internalAuth === env.INTERNAL_AUTH_SECRET
-            ? { uid: "internal", email: null }
-            : await requireAuth(request, env.FIREBASE_API_KEY, env.FIREBASE_PROJECT_ID);
+          timingSafeEqualString(internalAuth, env.INTERNAL_AUTH_SECRET),
+        );
+        const auth = isInternal
+          ? { uid: "internal", email: null, isAdmin: true }
+          : await requireAuth(request, env.FIREBASE_API_KEY, env.FIREBASE_PROJECT_ID);
         if (auth instanceof Response) return auth;
 
-        const body = (await request.json()) as Partial<CommsRequest>;
-        if (!body.purpose || !body.data) {
+        const body = (await request.json().catch(() => null)) as Partial<CommsRequest> | null;
+        if (!body || !body.purpose || !body.data) {
           return badRequest("Missing required fields: purpose, data", origin);
         }
 
-        const result = await sendEmail(body as CommsRequest, env, auth);
+        const authorized = await authorizeCommsRequest(env, auth, body, origin);
+        if (authorized instanceof Response) return authorized;
+
+        const result = await sendEmail(authorized.req, env, auth);
         return json(result, 200, origin);
       } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : "Internal error";
         console.error("Comms error:", request.method, request.url, err);
-        return json({ error: message }, 500, origin);
+        return json({ error: "Internal server error" }, 500, origin);
       }
     } finally {
       drainPending(ctx);

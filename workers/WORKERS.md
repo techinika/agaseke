@@ -3,6 +3,14 @@
 All env vars are managed in the Cloudflare Dashboard per-worker (not in `wrangler.jsonc`).
 Set them at: **Cloudflare Dashboard → Workers & Pages → [worker] → Settings → Variables**.
 
+## Automated Deployment (GitHub Actions)
+
+Pushing to `main` (or triggering **Deploy Workers** via `workflow_dispatch`) runs `.github/workflows/deploy-workers.yml`, which verifies worker tests and deploys all 8 workers (`bookings`, `comms`, `community`, `general`, `payments`, `store`, `support`, `upload`) in parallel with `keep_vars: true`.
+
+Required repository secrets (**GitHub → Settings → Secrets and variables → Actions**):
+- `CLOUDFLARE_API_TOKEN` — API token with **Edit Cloudflare Workers** (and R2/Queues/Routes edit) permissions.
+- `CLOUDFLARE_ACCOUNT_ID` *(optional)* — Required only if the token spans multiple Cloudflare accounts.
+
 ## Auth Pattern (all workers)
 
 All workers use dual-path authentication: **jose JWKS first** (correct `service_accounts/v1/jwk/` endpoint), **Firebase REST API fallback**. Token headers (`kid`, `alg`) are logged for debugging. CORS is handled via a shared `cors.ts` with `X-Firebase-AppCheck` header support.

@@ -24,7 +24,7 @@ async function getInitialCreators(): Promise<Creator[]> {
 }
 
 export const metadata: Metadata = {
-  title: "Explore African Creators | Discover & Support | Agaseke",
+  title: "Explore African Creators — Discover & Support",
   description:
     "Discover and support Africa's most talented creators. Browse artists, musicians, content creators, and storytellers. Your support fuels their creative journey.",
   keywords: [

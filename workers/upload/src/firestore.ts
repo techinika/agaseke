@@ -121,3 +121,58 @@ export async function createAssetDocument(
     return null;
   }
 }
+
+export async function canUploadToCreatorHandle(
+  env: Env,
+  creatorHandle: string,
+  uid: string,
+): Promise<boolean> {
+  const cleanHandle = (creatorHandle || "").trim().replace(/^@+/, "");
+  if (!cleanHandle || cleanHandle === uid) return true;
+  if (cleanHandle.includes("/") || cleanHandle.includes("..")) return false;
+  if (!env.FIREBASE_PROJECT_ID || !env.FIREBASE_CLIENT_EMAIL || !env.FIREBASE_PRIVATE_KEY) {
+    return true;
+  }
+  try {
+    const token = await getAccessToken(env);
+    const docPath = `creators/${encodeURIComponent(cleanHandle)}`;
+    const res = await auditedFetch(
+      env,
+      "GET",
+      docPath,
+      `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/${docPath}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    if (res.status === 404) return true;
+    if (!res.ok) return false;
+    const data = (await res.json()) as { fields?: { uid?: { stringValue?: string } } };
+    const ownerUid = (data.fields?.uid?.stringValue || "").trim();
+    return !ownerUid || ownerUid === uid;
+  } catch (err) {
+    console.error("canUploadToCreatorHandle error:", err);
+    return false;
+  }
+}
+
+export async function isUploadAdminUser(env: Env, uid: string): Promise<boolean> {
+  if (!uid || !env.FIREBASE_PROJECT_ID || !env.FIREBASE_CLIENT_EMAIL || !env.FIREBASE_PRIVATE_KEY) {
+    return false;
+  }
+  try {
+    const token = await getAccessToken(env);
+    const docPath = `profiles/${encodeURIComponent(uid)}`;
+    const res = await auditedFetch(
+      env,
+      "GET",
+      docPath,
+      `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/${docPath}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    if (!res.ok) return false;
+    const data = (await res.json()) as { fields?: { isAdmin?: { booleanValue?: boolean } } };
+    return data.fields?.isAdmin?.booleanValue === true;
+  } catch (err) {
+    console.error("isUploadAdminUser error:", err);
+    return false;
+  }
+}

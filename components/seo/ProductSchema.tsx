@@ -10,6 +10,7 @@ interface ProductSchemaProps {
   creatorName: string;
   creatorHandle: string;
   url: string;
+  inStock?: boolean;
 }
 
 export default function ProductSchema({
@@ -21,6 +22,7 @@ export default function ProductSchema({
   creatorName,
   creatorHandle,
   url,
+  inStock = true,
 }: ProductSchemaProps) {
   const product = getProductSchema(
     name,
@@ -29,13 +31,14 @@ export default function ProductSchema({
     currency,
     image,
     creatorName,
-    url
+    url,
+    inStock,
   );
 
   const breadcrumbs = getBreadcrumbSchema([
     { name: "Home", url: "/" },
     { name: creatorName, url: `/${creatorHandle}` },
-    { name: "Store", url: `/${creatorHandle}/store` },
+    { name: "Store", url: `/${creatorHandle}?tab=store` },
     { name, url },
   ]);
 

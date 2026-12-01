@@ -59,6 +59,13 @@ export interface CreatorPagePartner {
   website?: string | null;
 }
 
+export interface CreatorPageHighlight {
+  id: string;
+  title: string;
+  href: string;
+  kind: "store" | "gathering" | "giveaway";
+}
+
 export interface CreatorPageInitialData {
   creator?: CreatorPageCreator | null;
   profile?: CreatorPageProfile | null;
@@ -66,4 +73,5 @@ export interface CreatorPageInitialData {
   publicPosts?: CreatorPagePost[];
   referralId?: string | null;
   supporterCount?: number;
+  highlights?: CreatorPageHighlight[];
 }

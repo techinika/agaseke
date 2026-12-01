@@ -7,7 +7,11 @@ import { Card } from "@/components/ui/Card";
 import { Tabs, type TabItem } from "@/components/ui/Tabs";
 import { buttonClasses } from "@/components/ui/Button";
 import { t } from "@/lib/i18n";
-import type { CreatorPageCreator, CreatorPagePartner } from "../types";
+import type {
+  CreatorPageCreator,
+  CreatorPageHighlight,
+  CreatorPagePartner,
+} from "../types";
 import { CreatorHeader } from "./CreatorHeader";
 import { CreatorShareSheet } from "./CreatorShareSheet";
 import { CreatorSupportBar } from "./CreatorSupportBar";
@@ -21,6 +25,7 @@ export interface CreatorPageViewProps {
   photoURL?: string | null;
   socials: Record<string, string | null | undefined>;
   partners: CreatorPagePartner[];
+  highlights?: CreatorPageHighlight[];
   tabs: TabItem[];
   activeTab: string;
   onTabChange: (id: string) => void;
@@ -35,6 +40,12 @@ export interface CreatorPageViewProps {
   children: ReactNode;
 }
 
+const HIGHLIGHT_KIND_LABEL: Record<CreatorPageHighlight["kind"], string> = {
+  store: "Store",
+  gathering: "Event",
+  giveaway: "Giveaway",
+};
+
 export function CreatorPageView({
   creator,
   displayName,
@@ -43,6 +54,7 @@ export function CreatorPageView({
   photoURL,
   socials,
   partners,
+  highlights = [],
   tabs,
   activeTab,
   onTabChange,
@@ -61,6 +73,13 @@ export function CreatorPageView({
   const createHref = isLoggedIn
     ? `/onboarding?referral=${handle}`
     : `/login?referral=${handle}&redirect=${encodeURIComponent(`/${handle}`)}`;
+  const sectionLinks = tabs
+    .filter((tab) => tab.id !== "community" && tab.id !== "message")
+    .map((tab) => ({
+      id: tab.id,
+      label: tab.label,
+      href: `/${handle}?tab=${tab.id}`,
+    }));
 
   return (
     <div className="creator-page-shell min-h-dvh bg-canvas pb-28 text-fg md:pb-8">
@@ -97,6 +116,52 @@ export function CreatorPageView({
       >
         {children}
       </main>
+
+      {(highlights.length > 0 || sectionLinks.length > 0) && (
+        <section
+          aria-label={`More from ${displayName}`}
+          className="mx-auto max-w-2xl px-4 pb-6"
+        >
+          <Card className="p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-label font-bold text-fg">
+                Explore {firstName}&apos;s space
+              </h2>
+              {sectionLinks.length > 0 && (
+                <nav aria-label={`${displayName} sections`} className="flex flex-wrap gap-3">
+                  {sectionLinks.map((section) => (
+                    <Link
+                      key={section.id}
+                      href={section.href}
+                      onClick={() => onTabChange(section.id)}
+                      className="text-caption font-semibold text-brand-strong hover:underline"
+                    >
+                      {section.label}
+                    </Link>
+                  ))}
+                </nav>
+              )}
+            </div>
+            {highlights.length > 0 && (
+              <ul className="mt-3 grid gap-2 sm:grid-cols-2">
+                {highlights.map((item) => (
+                  <li key={`${item.kind}-${item.id}`}>
+                    <Link
+                      href={item.href}
+                      className="flex min-h-11 items-center justify-between gap-2 rounded-control border border-line bg-surface-sunken px-3 py-2 text-label font-medium text-fg transition-colors hover:border-line-strong hover:bg-surface-raised"
+                    >
+                      <span className="truncate">{item.title}</span>
+                      <span className="shrink-0 text-caption font-semibold text-muted-fg">
+                        {HIGHLIGHT_KIND_LABEL[item.kind]}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        </section>
+      )}
 
       <PartnerSection partners={partners} />
 
