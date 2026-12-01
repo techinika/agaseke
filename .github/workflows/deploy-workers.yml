@@ -110,4 +110,4 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: workers/${{ matrix.worker }}
-          wranglerVersion: "4.107.0"
+          wranglerVersion: "4.170.0"

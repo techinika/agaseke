@@ -11,7 +11,7 @@
     "jose": "^5.10.0"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20250327.0",
+    "@cloudflare/workers-types": "^5.20260706.1",
     "vitest": "^5.1.0"
   }
 }
