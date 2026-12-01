@@ -38,6 +38,8 @@ jobs:
   verify:
     name: Verify workers
     runs-on: ubuntu-latest
+    outputs:
+      workers: ${{ steps.select-workers.outputs.workers }}
     steps:
       - uses: actions/checkout@v4
 
@@ -58,23 +60,34 @@ jobs:
       - name: Run community worker tests
         run: npx vitest run --root workers/community
 
+      - name: Select workers to deploy
+        id: select-workers
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SELECTED_WORKER: ${{ inputs.worker }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$SELECTED_WORKER" ] && [ "$SELECTED_WORKER" != "all" ]; then
+            case "$SELECTED_WORKER" in
+              bookings|comms|community|general|payments|store|support|upload)
+                echo "workers=[\"$SELECTED_WORKER\"]" >> "$GITHUB_OUTPUT"
+                ;;
+              *)
+                echo "Unknown worker: $SELECTED_WORKER" >&2
+                exit 1
+                ;;
+            esac
+          else
+            echo 'workers=["bookings","comms","community","general","payments","store","support","upload"]' >> "$GITHUB_OUTPUT"
+          fi
+
   deploy:
     name: Deploy ${{ matrix.worker }}
     needs: verify
     runs-on: ubuntu-latest
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.worker == 'all' || inputs.worker == matrix.worker }}
     strategy:
       fail-fast: false
       matrix:
-        worker:
-          - bookings
-          - comms
-          - community
-          - general
-          - payments
-          - store
-          - support
-          - upload
+        worker: ${{ fromJson(needs.verify.outputs.workers) }}
     steps:
       - uses: actions/checkout@v4
 
