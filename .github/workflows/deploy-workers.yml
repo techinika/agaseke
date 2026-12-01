@@ -46,19 +46,24 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
-      - name: Install root dependencies
-        run: npm ci
+      - name: Install and test payments worker
+        working-directory: workers/payments
+        run: |
+          npm install --no-audit --no-fund
+          npm test
 
-      - name: Run payments worker tests
-        run: npx vitest run --root workers/payments
+      - name: Install and test upload worker
+        working-directory: workers/upload
+        run: |
+          npm install --no-audit --no-fund
+          npm test
 
-      - name: Run upload worker tests
-        run: npx vitest run --root workers/upload
-
-      - name: Run community worker tests
-        run: npx vitest run --root workers/community
+      - name: Install and test community worker
+        working-directory: workers/community
+        run: |
+          npm install --no-audit --no-fund
+          npm test
 
       - name: Select workers to deploy
         id: select-workers
