@@ -403,10 +403,12 @@ export function VerificationReviewDialog({
               ) : (
                 <Badge tone="neutral">{request.status}</Badge>
               )}
-              <Badge tone={request.phoneVerified ? "success" : "neutral"}>
-                <Phone className="mr-1 size-3" />
-                {request.phoneVerified ? "Phone Verified" : "Phone Unverified"}
-              </Badge>
+              {(request.phoneVerified || request.schemaVersion < 3) && (
+                <Badge tone={request.phoneVerified ? "success" : "neutral"}>
+                  <Phone className="mr-1 size-3" />
+                  {request.phoneVerified ? "Phone Verified" : "Phone Unverified"}
+                </Badge>
+              )}
             </div>
           </div>
 
@@ -417,7 +419,7 @@ export function VerificationReviewDialog({
             </h3>
             <dl className="grid grid-cols-1 gap-3 text-label sm:grid-cols-2">
               <div>
-                <dt className="text-caption text-muted-fg">Payout Mode</dt>
+                <dt className="text-caption text-muted-fg">Preferred Payout Mode</dt>
                 <dd className="font-semibold text-fg">
                   {formatPayoutPreference(request.payoutPreference)}
                 </dd>
@@ -426,6 +428,12 @@ export function VerificationReviewDialog({
                 <dt className="text-caption text-muted-fg">Country</dt>
                 <dd className="font-semibold text-fg">{request.country || "—"}</dd>
               </div>
+              {request.payoutCurrency && (
+                <div>
+                  <dt className="text-caption text-muted-fg">Payout Currency</dt>
+                  <dd className="font-semibold text-fg">{request.payoutCurrency}</dd>
+                </div>
+              )}
               <div>
                 <dt className="text-caption text-muted-fg">Bank / Telecom Provider</dt>
                 <dd className="font-semibold text-fg">{request.bankName || "—"}</dd>
@@ -444,10 +452,12 @@ export function VerificationReviewDialog({
                 <dt className="text-caption text-muted-fg">SWIFT / BIC</dt>
                 <dd className="font-mono text-fg">{request.swiftCode || "N/A"}</dd>
               </div>
-              <div>
-                <dt className="text-caption text-muted-fg">Verified Phone</dt>
-                <dd className="font-mono text-fg">{request.phoneNumber || "—"}</dd>
-              </div>
+              {request.phoneNumber && (
+                <div>
+                  <dt className="text-caption text-muted-fg">Phone Number</dt>
+                  <dd className="font-mono text-fg">{request.phoneNumber}</dd>
+                </div>
+              )}
               <div>
                 <dt className="text-caption text-muted-fg">Submitted</dt>
                 <dd className="tabular-nums text-fg">
@@ -457,6 +467,106 @@ export function VerificationReviewDialog({
                 </dd>
               </div>
             </dl>
+
+            {request.payoutMethods.length > 0 && (
+              <div className="mt-4 space-y-2.5 border-t border-line pt-4">
+                <p className="text-caption font-bold uppercase tracking-wider text-muted-fg">
+                  Payout Options ({request.payoutMethods.length})
+                </p>
+                <div className="space-y-2.5">
+                  {request.payoutMethods.map((method, idx) => (
+                    <div
+                      key={method.id || idx}
+                      className="rounded-control border border-line bg-surface-raised p-3 text-caption"
+                    >
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold text-fg">
+                          {method.type === "bank"
+                            ? method.bank?.bankName || "International Bank Transfer"
+                            : method.mobileMoney?.provider || "Mobile Money"}
+                        </span>
+                        {method.isPreferred && (
+                          <Badge tone="brand">Most preferred</Badge>
+                        )}
+                      </div>
+                      {method.type === "bank" && method.bank ? (
+                        <dl className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                          <div>
+                            <dt className="text-muted-fg">Account Holder</dt>
+                            <dd className="font-semibold text-fg">
+                              {method.bank.accountHolderName || "—"}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-muted-fg">Account / IBAN</dt>
+                            <dd className="font-mono font-semibold text-fg">
+                              {method.bank.accountNumber || method.bank.iban || "—"}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-muted-fg">SWIFT / BIC</dt>
+                            <dd className="font-mono text-fg">
+                              {method.bank.swiftBic || "—"}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-muted-fg">Bank Country</dt>
+                            <dd className="text-fg">
+                              {method.bank.bankCountry || "—"}
+                            </dd>
+                          </div>
+                          {method.bank.routingCode && (
+                            <div>
+                              <dt className="text-muted-fg">Routing / Sort Code</dt>
+                              <dd className="font-mono text-fg">
+                                {method.bank.routingCode}
+                              </dd>
+                            </div>
+                          )}
+                          {method.bank.bankCity && (
+                            <div>
+                              <dt className="text-muted-fg">Bank City</dt>
+                              <dd className="text-fg">{method.bank.bankCity}</dd>
+                            </div>
+                          )}
+                          {method.bank.intermediarySwift && (
+                            <div>
+                              <dt className="text-muted-fg">Intermediary SWIFT</dt>
+                              <dd className="font-mono text-fg">
+                                {method.bank.intermediarySwift}
+                              </dd>
+                            </div>
+                          )}
+                          {method.bank.bankAddress && (
+                            <div className="sm:col-span-2">
+                              <dt className="text-muted-fg">Bank Branch Address</dt>
+                              <dd className="text-fg">{method.bank.bankAddress}</dd>
+                            </div>
+                          )}
+                        </dl>
+                      ) : (
+                        <dl className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                          <div>
+                            <dt className="text-muted-fg">Recipient Name</dt>
+                            <dd className="font-semibold text-fg">
+                              {method.mobileMoney?.accountName || "—"}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-muted-fg">Phone Number</dt>
+                            <dd className="font-mono font-semibold text-fg">
+                              {method.mobileMoney?.fullPhoneNumber ||
+                                `${method.mobileMoney?.phoneCode || ""} ${method.mobileMoney?.phoneNumber || ""}`.trim() ||
+                                "—"}
+                            </dd>
+                          </div>
+                        </dl>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Identity Document Preview */}

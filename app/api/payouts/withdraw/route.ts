@@ -328,6 +328,19 @@ export async function POST(request: NextRequest) {
         accountName: freshTarget.accountName,
         bankName: freshTarget.bankName,
         ...(freshTarget.swiftCode ? { swiftCode: freshTarget.swiftCode } : {}),
+        ...(freshTarget.routingCode ? { routingCode: freshTarget.routingCode } : {}),
+        ...(freshTarget.iban ? { iban: freshTarget.iban } : {}),
+        ...(freshTarget.bankCountry ? { bankCountry: freshTarget.bankCountry } : {}),
+        ...(freshTarget.bankCity ? { bankCity: freshTarget.bankCity } : {}),
+        ...(freshTarget.bankAddress ? { bankAddress: freshTarget.bankAddress } : {}),
+        ...(freshTarget.intermediarySwift
+          ? { intermediarySwift: freshTarget.intermediarySwift }
+          : {}),
+        ...(freshTarget.phoneCode ? { phoneCode: freshTarget.phoneCode } : {}),
+        ...(freshTarget.methodId ? { payoutMethodId: freshTarget.methodId } : {}),
+        ...(freshTarget.payoutCurrency
+          ? { preferredPayoutCurrency: freshTarget.payoutCurrency }
+          : {}),
         payoutPreference: freshTarget.payoutPreference,
         idempotencyKey,
         ledgerMode: ledgerEnabled ? "dual_write_v1" : "legacy",

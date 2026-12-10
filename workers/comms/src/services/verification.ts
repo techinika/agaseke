@@ -23,8 +23,12 @@ export const verificationRequest: EmailService = {
     const safeBankName = escapeHtml(String(data.bankName || ""));
     const safeAccountNumber = escapeHtml(String(data.accountNumber || ""));
     const safeCountry = escapeHtml(String(data.country || ""));
+    const safePayoutCurrency = data.payoutCurrency
+      ? escapeHtml(String(data.payoutCurrency).toUpperCase())
+      : "";
     const safePreference = escapeHtml(String(data.payoutPreference || ""));
     const safeSwift = data.swiftCode ? escapeHtml(String(data.swiftCode)) : "";
+    const methodsCount = Number(data.payoutMethodsCount || 0);
 
     return {
       headerColor: "#f59e0b",
@@ -38,7 +42,8 @@ export const verificationRequest: EmailService = {
                <tr><td style="padding:6px 0;color:#888;">Bank / Provider</td><td style="padding:6px 0;">${safeBankName}</td></tr>
                <tr><td style="padding:6px 0;color:#888;">Account</td><td style="padding:6px 0;">${safeAccountNumber}</td></tr>
                <tr><td style="padding:6px 0;color:#888;">Country</td><td style="padding:6px 0;">${safeCountry}</td></tr>
-               <tr><td style="padding:6px 0;color:#888;">Payout Preference</td><td style="padding:6px 0;text-transform:capitalize;">${safePreference}</td></tr>
+               ${safePayoutCurrency ? `<tr><td style="padding:6px 0;color:#888;">Payout Currency</td><td style="padding:6px 0;font-weight:600;">${safePayoutCurrency}</td></tr>` : ""}
+               <tr><td style="padding:6px 0;color:#888;">Preferred Payout Method</td><td style="padding:6px 0;text-transform:capitalize;">${safePreference}${methodsCount > 1 ? ` (${methodsCount} options submitted)` : ""}</td></tr>
                ${safeSwift ? `<tr><td style="padding:6px 0;color:#888;">SWIFT</td><td style="padding:6px 0;">${safeSwift}</td></tr>` : ""}
              </table>`,
       ctaText: "Review in Admin",

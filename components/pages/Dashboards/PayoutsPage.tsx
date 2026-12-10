@@ -381,18 +381,34 @@ export default function PayoutsPage() {
               </Card>
 
               <Card className="p-6">
-                <p className="mb-4 text-caption font-bold uppercase tracking-widest text-muted-fg">
-                  Destination
-                </p>
+                <div className="mb-4 flex items-center justify-between gap-2">
+                  <p className="text-caption font-bold uppercase tracking-widest text-muted-fg">
+                    Destination
+                  </p>
+                  {isVerified && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => router.push("/creator/settings?tab=verification")}
+                    >
+                      Update
+                    </Button>
+                  )}
+                </div>
                 {isVerified && (targetAccount.accountNumber || targetAccount.bankName || verificationRequest) ? (
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-start gap-3">
                     <div className="flex size-10 shrink-0 items-center justify-center rounded-control bg-brand-soft text-caption font-black text-brand-strong">
                       {prefShort}
                     </div>
-                    <div className="flex flex-col">
-                      <span className="text-label font-bold text-fg">
-                        {targetAccount.providerLabel}
-                      </span>
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-label font-bold text-fg">
+                          {targetAccount.providerLabel}
+                        </span>
+                        {targetAccount.methodCount && targetAccount.methodCount > 1 && (
+                          <Badge tone="brand">Most preferred</Badge>
+                        )}
+                      </div>
                       {targetAccount.accountName && (
                         <span className="text-caption text-muted-fg">
                           {targetAccount.accountName}
@@ -401,6 +417,29 @@ export default function PayoutsPage() {
                       {targetAccount.accountNumber && (
                         <span className="font-mono text-caption text-muted-fg">
                           {maskPayoutNumber(targetAccount.accountNumber) || targetAccount.accountNumber}
+                        </span>
+                      )}
+                      {(targetAccount.payoutCurrency ||
+                        targetAccount.swiftCode ||
+                        targetAccount.routingCode ||
+                        (targetAccount.methodCount && targetAccount.methodCount > 1)) && (
+                        <span className="text-caption text-muted-fg">
+                          {[
+                            targetAccount.payoutCurrency
+                              ? `Receives in ${targetAccount.payoutCurrency}`
+                              : "",
+                            targetAccount.swiftCode && targetAccount.swiftCode !== "N/A"
+                              ? `SWIFT ${targetAccount.swiftCode}`
+                              : "",
+                            targetAccount.routingCode
+                              ? `Routing ${targetAccount.routingCode}`
+                              : "",
+                            targetAccount.methodCount && targetAccount.methodCount > 1
+                              ? `${targetAccount.methodCount} saved options`
+                              : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
                         </span>
                       )}
                     </div>
@@ -766,6 +805,25 @@ export default function PayoutsPage() {
                       {targetAccount.accountName && (
                         <p className="mt-1 text-caption text-muted-fg">
                           {targetAccount.accountName}
+                        </p>
+                      )}
+                      {(targetAccount.payoutCurrency ||
+                        (targetAccount.swiftCode && targetAccount.swiftCode !== "N/A") ||
+                        targetAccount.routingCode) && (
+                        <p className="mt-1 font-mono text-caption text-muted-fg">
+                          {[
+                            targetAccount.payoutCurrency
+                              ? `Payout currency: ${targetAccount.payoutCurrency}`
+                              : "",
+                            targetAccount.swiftCode && targetAccount.swiftCode !== "N/A"
+                              ? `SWIFT: ${targetAccount.swiftCode}`
+                              : "",
+                            targetAccount.routingCode
+                              ? `Routing: ${targetAccount.routingCode}`
+                              : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
                         </p>
                       )}
                     </>

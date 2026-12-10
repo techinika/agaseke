@@ -45,6 +45,7 @@ import { toast } from "sonner";
 import { AiFillTikTok } from "react-icons/ai";
 import { uploadBase64Image } from "@/lib/uploadService";
 import { evaluateLocationUpdateCooldown } from "@/lib/creator/locationPolicy";
+import { resolveTargetPayoutAccount } from "@/lib/payouts/targetAccount";
 import { VerificationPage } from "./VerifyPage";
 import {
   Badge,
@@ -603,19 +604,25 @@ export default function CreatorSettings() {
                       {creatorData?.verified ? "Identity Verified" : "Verify Identity"}
                     </p>
                     <p className="text-caption text-muted-fg">
-                      {creatorData?.payoutNumber || "No number linked"}
+                      {(() => {
+                        const target = resolveTargetPayoutAccount(
+                          creatorData as unknown as Record<string, unknown> | null,
+                        );
+                        if (target.accountNumber) {
+                          return `${target.providerLabel} · ${target.accountNumber}`;
+                        }
+                        return creatorData?.payoutNumber || "No payout account linked";
+                      })()}
                     </p>
                   </div>
                 </div>
-                {!creatorData?.verified && (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => handleTabChange("verification")}
-                  >
-                    Verify Now
-                  </Button>
-                )}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => handleTabChange("verification")}
+                >
+                  {creatorData?.verified ? "Update Payouts" : "Verify Now"}
+                </Button>
               </div>
             </Card>
           )}

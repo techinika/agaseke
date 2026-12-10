@@ -1,4 +1,10 @@
 import { isBareMediaKey } from "@/lib/mediaKey";
+import {
+  getPreferredPayoutMethod,
+  normalizePayoutMethods,
+  toLegacyPayoutFields,
+  type PayoutMethod,
+} from "@/lib/payouts/methods";
 
 export type VerificationStatusValue = "pending" | "approved" | "rejected" | "revoked";
 
@@ -26,6 +32,9 @@ export interface NormalizedVerificationRequest {
   accountName: string;
   accountNumber: string;
   swiftCode: string;
+  payoutCurrency: string;
+  payoutMethods: PayoutMethod[];
+  preferredPayoutMethodId: string;
   idDocumentValue: string;
   idDocumentName: string;
   idDocumentMimeType: string;
@@ -171,6 +180,28 @@ export function normalizeVerificationRequest(
   const creatorVerified = isCreatorAlreadyVerified(creatorData);
   const creatorVerificationStatus = normalizeStatus(creatorData?.verificationStatus);
 
+  const payoutCurrency =
+    asString(requestData.payoutCurrency) ||
+    asString(creatorData?.verifiedPayoutCurrency) ||
+    asString(creatorData?.payoutCurrency) ||
+    asString(creatorData?.currency);
+
+  const payoutMethods = normalizePayoutMethods(
+    requestData.payoutMethods,
+    requestData.preferredPayoutMethodId,
+  );
+  const preferredMethod = getPreferredPayoutMethod(
+    payoutMethods,
+    requestData.preferredPayoutMethodId,
+  );
+  const preferredLegacy = preferredMethod
+    ? toLegacyPayoutFields(
+        preferredMethod,
+        asString(requestData.country) || asString(creatorData?.country),
+        payoutCurrency,
+      )
+    : null;
+
   return {
     requestId,
     uid,
@@ -185,14 +216,24 @@ export function normalizeVerificationRequest(
     ),
     payoutPreference:
       asString(requestData.payoutPreference) ||
+      preferredLegacy?.payoutPreference ||
       asString(creatorData?.payoutPreference) ||
       "momo",
     country: asString(requestData.country) || asString(creatorData?.country),
-    bankName: asString(requestData.bankName) || asString(creatorData?.network),
-    accountName: asString(requestData.accountName),
+    bankName:
+      asString(requestData.bankName) ||
+      preferredLegacy?.bankName ||
+      asString(creatorData?.network),
+    accountName:
+      asString(requestData.accountName) || preferredLegacy?.accountName || "",
     accountNumber:
-      asString(requestData.accountNumber) || asString(creatorData?.payoutNumber),
-    swiftCode: asString(requestData.swiftCode),
+      asString(requestData.accountNumber) ||
+      preferredLegacy?.accountNumber ||
+      asString(creatorData?.payoutNumber),
+    swiftCode: asString(requestData.swiftCode) || preferredLegacy?.swiftCode || "",
+    payoutCurrency,
+    payoutMethods,
+    preferredPayoutMethodId: preferredMethod?.id || asString(requestData.preferredPayoutMethodId),
     idDocumentValue,
     idDocumentName,
     idDocumentMimeType,

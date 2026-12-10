@@ -34,11 +34,15 @@ const STATUS = {
 
 export function VerificationStatusBanner({
   status,
+  isEditing,
   onStartEditing,
+  onCancelEditing,
   rejectionReason,
 }: {
   status: VerificationStatus;
+  isEditing?: boolean;
   onStartEditing: () => void;
+  onCancelEditing?: () => void;
   rejectionReason?: string | null;
 }) {
   if (!status) return null;
@@ -65,9 +69,17 @@ export function VerificationStatusBanner({
           )}
         </div>
       </div>
-      <Button variant="secondary" onClick={onStartEditing}>
-        {t("verification.status.update")}
-      </Button>
+      {isEditing && status === "approved" && onCancelEditing ? (
+        <Button variant="secondary" onClick={onCancelEditing}>
+          {t("common.cancel")}
+        </Button>
+      ) : !isEditing ? (
+        <Button variant="secondary" onClick={onStartEditing}>
+          {status === "approved"
+            ? t("verification.status.updatePayouts")
+            : t("verification.status.update")}
+        </Button>
+      ) : null}
     </Card>
   );
 }

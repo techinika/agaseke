@@ -15,14 +15,14 @@ export function VerificationSkeleton() {
         <Card className="p-5">
           <Skeleton className="h-16 w-full" />
         </Card>
-        <div className="grid gap-5 lg:grid-cols-2">
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
           <Card className="flex flex-col gap-4 p-5">
             {Array.from({ length: 7 }).map((_, index) => (
               <Skeleton key={index} className="h-12 w-full" />
             ))}
           </Card>
           <Card className="flex flex-col gap-4 p-5">
-            {Array.from({ length: 4 }).map((_, index) => (
+            {Array.from({ length: 3 }).map((_, index) => (
               <Skeleton key={index} className="h-12 w-full" />
             ))}
           </Card>

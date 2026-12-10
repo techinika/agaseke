@@ -211,6 +211,16 @@ export async function POST(request: NextRequest) {
         const reqAccountName = cleanString(effectiveRequestData.accountName, 200);
         const reqBank = cleanString(effectiveRequestData.bankName, 120);
         const reqSwift = cleanString(effectiveRequestData.swiftCode, 40);
+        const reqPayoutCurrency = cleanString(effectiveRequestData.payoutCurrency, 10).toUpperCase();
+        const reqCountry = cleanString(effectiveRequestData.country, 16).toUpperCase();
+        const reqPreferredMethodId = cleanString(effectiveRequestData.preferredPayoutMethodId, 64);
+        const reqRoutingCode = cleanString(effectiveRequestData.routingCode, 60);
+        const reqIban = cleanString(effectiveRequestData.iban, 80).toUpperCase();
+        const reqBankCountry = cleanString(effectiveRequestData.bankCountry, 16).toUpperCase();
+        const reqPhoneCode = cleanString(effectiveRequestData.phoneCode, 20);
+        const reqMethods = Array.isArray(effectiveRequestData.payoutMethods)
+          ? effectiveRequestData.payoutMethods
+          : null;
 
         if (reqPref) {
           creatorUpdates.payoutPreference = reqPref;
@@ -229,6 +239,32 @@ export async function POST(request: NextRequest) {
         }
         if (reqSwift) {
           creatorUpdates.verifiedSwiftCode = reqSwift;
+        }
+        if (reqPayoutCurrency) {
+          creatorUpdates.payoutCurrency = reqPayoutCurrency;
+          creatorUpdates.verifiedPayoutCurrency = reqPayoutCurrency;
+        }
+        if (reqCountry) {
+          creatorUpdates.verifiedCountry = reqCountry;
+        }
+        if (reqRoutingCode) {
+          creatorUpdates.verifiedRoutingCode = reqRoutingCode;
+        }
+        if (reqIban) {
+          creatorUpdates.verifiedIban = reqIban;
+        }
+        if (reqBankCountry) {
+          creatorUpdates.verifiedBankCountry = reqBankCountry;
+        }
+        if (reqPhoneCode) {
+          creatorUpdates.verifiedPhoneCode = reqPhoneCode;
+        }
+        if (reqMethods && reqMethods.length > 0) {
+          creatorUpdates.payoutMethods = reqMethods;
+          creatorUpdates.payoutMethodsUpdatedAt = reviewTimestamp;
+        }
+        if (reqPreferredMethodId) {
+          creatorUpdates.preferredPayoutMethodId = reqPreferredMethodId;
         }
       }
 

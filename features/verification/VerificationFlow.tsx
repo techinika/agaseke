@@ -4,7 +4,6 @@ import { ShieldCheck } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { t } from "@/lib/i18n";
-import { PhoneSecurityCard } from "./PhoneSecurityCard";
 import { PayoutDetailsCard } from "./PayoutDetailsCard";
 import { VerificationProgress } from "./VerificationProgress";
 import { VerificationStatusBanner } from "./VerificationStatusBanner";
@@ -13,28 +12,33 @@ import type { VerificationFlowProps } from "./types";
 export function VerificationFlow({
   status,
   isEditing,
+  isAlreadyVerified,
   onStartEditing,
+  onCancelEditing,
   values,
-  onValueChange,
+  countries,
+  currencies,
+  countryCurrencies,
+  referenceLoading,
+  legacySummary,
+  validationErrors,
+  onCountryChange,
+  onPayoutCurrencyChange,
+  onAddMethod,
+  onRemoveMethod,
+  onSelectPreferred,
+  onMethodTypeChange,
+  onBankFieldChange,
+  onMobileMoneyFieldChange,
   idFile,
   onFileChange,
   loading,
   onSubmit,
-  phoneNumber,
-  onPhoneChange,
-  phoneVerified,
-  otpSent,
-  otpCode,
-  onOtpChange,
-  otpBusy,
-  onSendOtp,
-  onVerifyOtp,
   rejectionReason,
   embedded = false,
 }: VerificationFlowProps & { embedded?: boolean }) {
   const content = (
     <>
-      <div id="recaptcha-anchor" />
       {!embedded && (
         <PageHeader
           title={t("verification.title")}
@@ -44,39 +48,49 @@ export function VerificationFlow({
       <div className={embedded ? "flex flex-col gap-5" : "mt-6 flex flex-col gap-5"}>
         <VerificationStatusBanner
           status={status}
+          isEditing={isEditing}
           onStartEditing={onStartEditing}
+          onCancelEditing={onCancelEditing}
           rejectionReason={rejectionReason}
         />
-        <Card className="p-5">
-          <VerificationProgress
-            phoneVerified={phoneVerified}
-            values={values}
-            idFile={idFile}
-            status={status}
-          />
-        </Card>
+        {(!isAlreadyVerified || isEditing) && (
+          <Card className="p-5">
+            <VerificationProgress
+              values={values}
+              countries={countries}
+              idFile={idFile}
+              status={status}
+              isAlreadyVerified={isAlreadyVerified}
+            />
+          </Card>
+        )}
         <div className="grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
           <PayoutDetailsCard
             isEditing={isEditing}
+            isAlreadyVerified={isAlreadyVerified}
+            onStartEditing={onStartEditing}
+            onCancelEditing={onCancelEditing}
             values={values}
-            onValueChange={onValueChange}
+            countries={countries}
+            currencies={currencies}
+            countryCurrencies={countryCurrencies}
+            referenceLoading={referenceLoading}
+            legacySummary={legacySummary}
+            validationErrors={validationErrors}
+            onCountryChange={onCountryChange}
+            onPayoutCurrencyChange={onPayoutCurrencyChange}
+            onAddMethod={onAddMethod}
+            onRemoveMethod={onRemoveMethod}
+            onSelectPreferred={onSelectPreferred}
+            onMethodTypeChange={onMethodTypeChange}
+            onBankFieldChange={onBankFieldChange}
+            onMobileMoneyFieldChange={onMobileMoneyFieldChange}
             idFile={idFile}
             onFileChange={onFileChange}
             loading={loading}
             onSubmit={onSubmit}
           />
           <div className="flex flex-col gap-5">
-            <PhoneSecurityCard
-              phoneNumber={phoneNumber}
-              onPhoneChange={onPhoneChange}
-              phoneVerified={phoneVerified}
-              otpSent={otpSent}
-              otpCode={otpCode}
-              onOtpChange={onOtpChange}
-              otpBusy={otpBusy}
-              onSendOtp={onSendOtp}
-              onVerifyOtp={onVerifyOtp}
-            />
             <Card className="p-5">
               <h2 className="flex items-center gap-2 text-body-lg font-bold text-fg">
                 <ShieldCheck className="size-5 text-brand-strong" aria-hidden="true" />

@@ -1,17 +1,29 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  ConfirmationResult,
-  RecaptchaVerifier,
-  signInWithPhoneNumber,
-} from "firebase/auth";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { collection, getDocs, orderBy, query } from "firebase/firestore";
 import { toast } from "sonner";
 import { useAuth } from "@/auth/AuthContext";
-import { auth } from "@/db/firebase";
+import { auth, db } from "@/db/firebase";
 import { sendCommsEmail } from "@/lib/commsService";
 import { getClientAdminEmail } from "@/lib/comms/adminEmail";
 import { subscribeToLatestVerificationRequest } from "@/lib/payoutsService";
+import {
+  buildFullPhoneNumber,
+  buildSeedPayoutMethodsFromLegacy,
+  createEmptyPayoutMethod,
+  getPreferredPayoutMethod,
+  normalizeDialCode,
+  normalizePayoutMethods,
+  resolveCountryFromDbList,
+  toLegacyPayoutFields,
+  validatePayoutMethods,
+  type BankPayoutDetails,
+  type CountryOptionRecord,
+  type MobileMoneyPayoutDetails,
+  type PayoutMethod,
+  type PayoutMethodType,
+} from "@/lib/payouts/methods";
 import {
   storedAssetValue,
   uploadFile,
@@ -19,19 +31,16 @@ import {
 } from "@/lib/uploadService";
 import {
   hasPendingVerificationRequest,
-  markCreatorPhoneVerified,
   submitVerificationRequest,
 } from "@/lib/verificationService";
-import type { VerificationFlowProps, VerificationValues } from "./types";
-
-const emptyValues: VerificationValues = {
-  payoutPreference: "momo",
-  country: "",
-  bankName: "",
-  accountName: "",
-  accountNumber: "",
-  swiftCode: "",
-};
+import type {
+  VerificationCountryCurrencyMapping,
+  VerificationCurrencyOption,
+  VerificationFlowProps,
+  VerificationLegacySummary,
+  VerificationValidationErrors,
+  VerificationValues,
+} from "./types";
 
 async function uploadVerificationDocument(
   file: File,
@@ -53,59 +62,193 @@ export function useVerification(): VerificationFlowProps {
 
   const [editingOverride, setEditingOverride] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(false);
-  const [values, setValues] = useState<VerificationValues>({ ...emptyValues });
+  const [referenceLoading, setReferenceLoading] = useState(true);
+  const [countries, setCountries] = useState<CountryOptionRecord[]>([]);
+  const [currencies, setCurrencies] = useState<VerificationCurrencyOption[]>([]);
+  const [countryCurrencies, setCountryCurrencies] = useState<
+    VerificationCountryCurrencyMapping[]
+  >([]);
+  const [values, setValues] = useState<VerificationValues>(() => ({
+    country: "",
+    payoutCurrency: "",
+    payoutMethods: [createEmptyPayoutMethod("mobile_money", { id: "pm_initial_1", isPreferred: true })],
+  }));
   const [latestRequest, setLatestRequest] = useState<Record<string, unknown> | null>(null);
   const [idFile, setIdFile] = useState<File | null>(null);
-  const [phoneInput, setPhoneInput] = useState<string | null>(null);
-  const [otpSent, setOtpSent] = useState(false);
-  const [otpCode, setOtpCode] = useState("");
-  const [phoneVerifiedLocally, setPhoneVerifiedLocally] = useState(false);
-  const [confirmationResult, setConfirmationResult] = useState<ConfirmationResult | null>(
-    null,
-  );
-  const [otpBusy, setOtpBusy] = useState<"send" | "verify" | null>(null);
+  const [validationErrors, setValidationErrors] =
+    useState<VerificationValidationErrors>({});
   const userEditedRef = useRef(false);
 
   const uid = creator?.uid || user?.uid || "";
   const creatorRecord = creator as unknown as Record<string, unknown> | null;
-  const creatorPayoutPreference =
-    typeof creatorRecord?.payoutPreference === "string"
-      ? creatorRecord.payoutPreference
-      : "momo";
+
+  useEffect(() => {
+    let active = true;
+    const loadReferences = async () => {
+      setReferenceLoading(true);
+      try {
+        const [countriesSnap, currenciesSnap, mappingsSnap] = await Promise.all([
+          getDocs(query(collection(db, "countries"), orderBy("name", "asc"))),
+          getDocs(query(collection(db, "currencies"), orderBy("code", "asc"))),
+          getDocs(query(collection(db, "countryCurrencies"))),
+        ]);
+        if (!active) return;
+        setCountries(
+          countriesSnap.docs.map((entry) => ({
+            id: entry.id,
+            ...(entry.data() as Omit<CountryOptionRecord, "id">),
+          })),
+        );
+        setCurrencies(
+          currenciesSnap.docs.map((entry) => ({
+            id: entry.id,
+            ...(entry.data() as Omit<VerificationCurrencyOption, "id">),
+          })),
+        );
+        setCountryCurrencies(
+          mappingsSnap.docs.map(
+            (entry) => entry.data() as VerificationCountryCurrencyMapping,
+          ),
+        );
+      } catch (error) {
+        console.error("Failed to load verification countries/currencies:", error);
+      } finally {
+        if (active) setReferenceLoading(false);
+      }
+    };
+    void loadReferences();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!uid) return;
     const unsub = subscribeToLatestVerificationRequest(uid, (docData) => {
       setLatestRequest(docData);
-      if (!userEditedRef.current && docData) {
-        setValues({
-          payoutPreference: String(
-            docData.payoutPreference || creatorPayoutPreference,
-          ),
-          country: String(docData.country || ""),
-          bankName: String(docData.bankName || ""),
-          accountName: String(docData.accountName || ""),
-          accountNumber: String(
-            docData.accountNumber || creator?.payoutNumber || "",
-          ),
-          swiftCode:
-            docData.swiftCode && docData.swiftCode !== "N/A"
-              ? String(docData.swiftCode)
-              : "",
-        });
-      }
     });
     return () => unsub();
-  }, [uid, creatorPayoutPreference, creator?.payoutNumber]);
+  }, [uid]);
+
+  // Hydrate initial values from creator / latest verification request before user starts editing
+  useEffect(() => {
+    if (userEditedRef.current || referenceLoading) return;
+
+    const rawCountry =
+      (typeof creatorRecord?.verifiedCountry === "string" && creatorRecord.verifiedCountry) ||
+      (typeof latestRequest?.country === "string" && latestRequest.country) ||
+      (typeof creatorRecord?.country === "string" && creatorRecord.country) ||
+      "";
+    const matchedCountry = resolveCountryFromDbList(rawCountry, countries);
+    const resolvedCountryCode = matchedCountry?.code?.toUpperCase() || rawCountry.trim();
+    const defaultPhoneCode = normalizeDialCode(matchedCountry?.phoneCode || "");
+
+    const rawPayoutCurrency =
+      (typeof creatorRecord?.verifiedPayoutCurrency === "string" &&
+        creatorRecord.verifiedPayoutCurrency) ||
+      (typeof creatorRecord?.payoutCurrency === "string" && creatorRecord.payoutCurrency) ||
+      (typeof latestRequest?.payoutCurrency === "string" && latestRequest.payoutCurrency) ||
+      (typeof creatorRecord?.currency === "string" && creatorRecord.currency) ||
+      "";
+
+    const creatorMethods = normalizePayoutMethods(
+      creatorRecord?.payoutMethods,
+      creatorRecord?.preferredPayoutMethodId,
+    );
+    const requestMethods = normalizePayoutMethods(
+      latestRequest?.payoutMethods,
+      latestRequest?.preferredPayoutMethodId,
+    );
+
+    let seededMethods: PayoutMethod[] =
+      creatorMethods.length > 0
+        ? creatorMethods
+        : requestMethods.length > 0
+          ? requestMethods
+          : buildSeedPayoutMethodsFromLegacy(
+              {
+                ...(latestRequest || {}),
+                ...(creatorRecord || {}),
+                country: resolvedCountryCode,
+              },
+              countries,
+            );
+
+    if (seededMethods.length === 0) {
+      seededMethods = [
+        createEmptyPayoutMethod("mobile_money", {
+          id: "pm_initial_1",
+          isPreferred: true,
+          countryCode: resolvedCountryCode,
+          phoneCode: defaultPhoneCode,
+        }),
+      ];
+    }
+
+    setValues({
+      country: resolvedCountryCode,
+      payoutCurrency: rawPayoutCurrency.trim().toUpperCase(),
+      payoutMethods: seededMethods,
+    });
+  }, [creatorRecord, latestRequest, countries, referenceLoading]);
 
   const status =
     creator?.verified === true
       ? "approved"
       : (creator?.verificationStatus ?? null);
+  const isAlreadyVerified = status === "approved";
   const isEditing =
     editingOverride ?? (!status || status === "rejected" || status === "revoked");
-  const phoneVerified = phoneVerifiedLocally || Boolean(creator?.phoneVerified);
-  const phoneNumber = phoneInput ?? creator?.payoutNumber ?? "";
+
+  const legacySummary: VerificationLegacySummary | null = useMemo(() => {
+    const accountNumber = String(
+      creatorRecord?.verifiedAccountNumber ||
+        latestRequest?.accountNumber ||
+        creatorRecord?.payoutNumber ||
+        "",
+    ).trim();
+    const bankName = String(
+      creatorRecord?.verifiedBankName ||
+        latestRequest?.bankName ||
+        creatorRecord?.network ||
+        "",
+    ).trim();
+    const accountName = String(
+      creatorRecord?.verifiedAccountName || latestRequest?.accountName || "",
+    ).trim();
+    const payoutPreference = String(
+      creatorRecord?.verifiedPayoutPreference ||
+        latestRequest?.payoutPreference ||
+        creatorRecord?.payoutPreference ||
+        "momo",
+    ).trim();
+    const swiftCode = String(
+      creatorRecord?.verifiedSwiftCode || latestRequest?.swiftCode || "",
+    ).trim();
+    const country = String(
+      creatorRecord?.verifiedCountry ||
+        latestRequest?.country ||
+        creatorRecord?.country ||
+        "",
+    ).trim();
+    const payoutCurrency = String(
+      creatorRecord?.verifiedPayoutCurrency ||
+        creatorRecord?.payoutCurrency ||
+        latestRequest?.payoutCurrency ||
+        "",
+    ).trim();
+
+    if (!accountNumber && !bankName && !accountName) return null;
+    return {
+      payoutPreference,
+      bankName,
+      accountName,
+      accountNumber,
+      swiftCode,
+      country,
+      payoutCurrency,
+    };
+  }, [creatorRecord, latestRequest]);
 
   const creatorRevokedReason =
     typeof creatorRecord?.verificationRevokedReason === "string"
@@ -128,112 +271,352 @@ export function useVerification(): VerificationFlowProps {
     requestRejectionReason ||
     null;
 
-  const onValueChange = useCallback((field: keyof VerificationValues, value: string) => {
+  const onCountryChange = useCallback(
+    (countryCode: string) => {
+      userEditedRef.current = true;
+      const upperCode = countryCode.trim().toUpperCase();
+      const countryObj = resolveCountryFromDbList(upperCode, countries);
+      const nextPhoneCode = normalizeDialCode(countryObj?.phoneCode || "");
+
+      const mappings = countryCurrencies.filter(
+        (m) => String(m.countryCode || "").trim().toUpperCase() === upperCode,
+      );
+      const defaultMapping = mappings.find((m) => m.isDefault) ?? mappings[0];
+      const suggestedCurrency = defaultMapping
+        ? String(defaultMapping.currencyCode || "").trim().toUpperCase()
+        : "";
+
+      setValues((prev) => ({
+        ...prev,
+        country: upperCode,
+        payoutCurrency: prev.payoutCurrency || suggestedCurrency,
+        payoutMethods: prev.payoutMethods.map((m) => {
+          if (m.type === "bank" && m.bank && !m.bank.bankCountry) {
+            return { ...m, bank: { ...m.bank, bankCountry: upperCode } };
+          }
+          if (
+            m.type === "mobile_money" &&
+            m.mobileMoney &&
+            !m.mobileMoney.phoneCode &&
+            nextPhoneCode
+          ) {
+            return {
+              ...m,
+              mobileMoney: {
+                ...m.mobileMoney,
+                phoneCode: nextPhoneCode,
+                fullPhoneNumber: buildFullPhoneNumber(
+                  nextPhoneCode,
+                  m.mobileMoney.phoneNumber,
+                ),
+              },
+            };
+          }
+          return m;
+        }),
+      }));
+      setValidationErrors((prev) => ({ ...prev, country: undefined }));
+    },
+    [countries, countryCurrencies],
+  );
+
+  const onPayoutCurrencyChange = useCallback((currencyCode: string) => {
     userEditedRef.current = true;
-    setValues((previous) => ({ ...previous, [field]: value }));
+    setValues((prev) => ({
+      ...prev,
+      payoutCurrency: currencyCode.trim().toUpperCase(),
+    }));
+    setValidationErrors((prev) => ({ ...prev, payoutCurrency: undefined }));
   }, []);
 
-  const onSendOtp = async () => {
-    if (!phoneNumber.trim()) {
-      toast.error("Enter a phone number first.");
-      return;
-    }
-
-    setOtpBusy("send");
-    try {
-      const verifier = new RecaptchaVerifier(auth, "recaptcha-anchor", {
-        size: "invisible",
+  const onAddMethod = useCallback(
+    (type: PayoutMethodType = "bank") => {
+      userEditedRef.current = true;
+      const selectedCountry = resolveCountryFromDbList(values.country, countries);
+      const nextMethod = createEmptyPayoutMethod(type, {
+        isPreferred: values.payoutMethods.length === 0,
+        countryCode: selectedCountry?.code || values.country,
+        phoneCode: selectedCountry?.phoneCode || "",
       });
-      const result = await signInWithPhoneNumber(auth, phoneNumber, verifier);
-      setConfirmationResult(result);
-      setOtpSent(true);
-      toast.success("OTP sent to your phone");
-    } catch (error) {
-      console.error(error);
-      toast.error("Failed to send OTP");
-    } finally {
-      setOtpBusy(null);
-    }
-  };
+      setValues((prev) => ({
+        ...prev,
+        payoutMethods: [...prev.payoutMethods, nextMethod],
+      }));
+      setValidationErrors((prev) => ({ ...prev, form: undefined }));
+    },
+    [values.country, values.payoutMethods.length, countries],
+  );
 
-  const onVerifyOtp = async () => {
-    if (!confirmationResult || otpCode.length < 5) {
-      toast.error("Enter the complete code.");
-      return;
-    }
+  const onRemoveMethod = useCallback((id: string) => {
+    userEditedRef.current = true;
+    setValues((prev) => {
+      const remaining = prev.payoutMethods.filter((m) => m.id !== id);
+      if (remaining.length === 0) return prev;
+      const hasPreferred = remaining.some((m) => m.isPreferred);
+      const normalized = hasPreferred
+        ? remaining
+        : remaining.map((m, idx) => ({ ...m, isPreferred: idx === 0 }));
+      return { ...prev, payoutMethods: normalized };
+    });
+  }, []);
 
-    setOtpBusy("verify");
-    try {
-      await confirmationResult.confirm(otpCode);
-      setPhoneVerifiedLocally(true);
-      setOtpSent(false);
-      await markCreatorPhoneVerified(String(creator?.handle));
-      toast.success("Phone verified successfully!");
-    } catch (error) {
-      console.error(error);
-      toast.error("Invalid OTP code");
-    } finally {
-      setOtpBusy(null);
-    }
-  };
+  const onSelectPreferred = useCallback((id: string) => {
+    userEditedRef.current = true;
+    setValues((prev) => ({
+      ...prev,
+      payoutMethods: prev.payoutMethods.map((m) => ({
+        ...m,
+        isPreferred: m.id === id,
+      })),
+    }));
+  }, []);
+
+  const onMethodTypeChange = useCallback(
+    (id: string, type: PayoutMethodType) => {
+      userEditedRef.current = true;
+      const selectedCountry = resolveCountryFromDbList(values.country, countries);
+      setValues((prev) => ({
+        ...prev,
+        payoutMethods: prev.payoutMethods.map((m) => {
+          if (m.id !== id || m.type === type) return m;
+          return createEmptyPayoutMethod(type, {
+            id: m.id,
+            isPreferred: m.isPreferred,
+            countryCode: selectedCountry?.code || prev.country,
+            phoneCode: selectedCountry?.phoneCode || "",
+          });
+        }),
+      }));
+      setValidationErrors((prev) => {
+        if (!prev.methods?.[id]) return prev;
+        const nextMethods = { ...prev.methods };
+        delete nextMethods[id];
+        return { ...prev, methods: nextMethods };
+      });
+    },
+    [values.country, countries],
+  );
+
+  const onBankFieldChange = useCallback(
+    (id: string, field: keyof BankPayoutDetails, value: string) => {
+      userEditedRef.current = true;
+      setValues((prev) => ({
+        ...prev,
+        payoutMethods: prev.payoutMethods.map((m) => {
+          if (m.id !== id) return m;
+          return {
+            ...m,
+            bank: {
+              ...(m.bank || {
+                accountHolderName: "",
+                bankName: "",
+                accountNumber: "",
+                swiftBic: "",
+                bankCountry: prev.country,
+              }),
+              [field]: value,
+            },
+          };
+        }),
+      }));
+      setValidationErrors((prev) => {
+        if (!prev.methods?.[id]?.[field]) return prev;
+        const nextMethodErrors = { ...prev.methods[id] };
+        delete nextMethodErrors[field];
+        return {
+          ...prev,
+          methods: { ...prev.methods, [id]: nextMethodErrors },
+        };
+      });
+    },
+    [],
+  );
+
+  const onMobileMoneyFieldChange = useCallback(
+    (id: string, field: keyof MobileMoneyPayoutDetails, value: string) => {
+      userEditedRef.current = true;
+      setValues((prev) => ({
+        ...prev,
+        payoutMethods: prev.payoutMethods.map((m) => {
+          if (m.id !== id) return m;
+          const currentMomo = m.mobileMoney || {
+            provider: "",
+            accountName: "",
+            phoneCode: "",
+            phoneNumber: "",
+            fullPhoneNumber: "",
+          };
+          const updated = { ...currentMomo, [field]: value };
+          updated.fullPhoneNumber = buildFullPhoneNumber(
+            updated.phoneCode,
+            updated.phoneNumber,
+          );
+          return { ...m, mobileMoney: updated };
+        }),
+      }));
+      setValidationErrors((prev) => {
+        if (!prev.methods?.[id]?.[field]) return prev;
+        const nextMethodErrors = { ...prev.methods[id] };
+        delete nextMethodErrors[field];
+        return {
+          ...prev,
+          methods: { ...prev.methods, [id]: nextMethodErrors },
+        };
+      });
+    },
+    [],
+  );
+
+  const onFileChange = useCallback((file: File | null) => {
+    setIdFile(file);
+    setValidationErrors((prev) => ({ ...prev, idFile: undefined }));
+  }, []);
 
   const onSubmit = async () => {
+    const errors: VerificationValidationErrors = {};
+    const selectedCountry = resolveCountryFromDbList(values.country, countries);
+
+    if (!values.country.trim() || (countries.length > 0 && !selectedCountry)) {
+      errors.country = "Select your country from the list.";
+    }
+    if (!values.payoutCurrency.trim()) {
+      errors.payoutCurrency = "Select the currency you want to receive payouts in.";
+    }
+
+    const normalizedMethods = normalizePayoutMethods(values.payoutMethods);
+    const methodsCheck = validatePayoutMethods(
+      normalizedMethods,
+      selectedCountry ??
+        (values.country ? { code: values.country, name: values.country } : null),
+    );
+    if (!methodsCheck.valid) {
+      errors.form = methodsCheck.formError;
+      errors.methods = methodsCheck.errorsById;
+    }
+
+    if (!isAlreadyVerified && !idFile) {
+      errors.idFile = "Please upload an identity document.";
+    }
+
+    const hasErrors = Boolean(
+      errors.country ||
+        errors.payoutCurrency ||
+        errors.form ||
+        errors.idFile ||
+        (errors.methods && Object.keys(errors.methods).length > 0),
+    );
+
+    if (hasErrors) {
+      setValidationErrors(errors);
+      const firstMethodErr = errors.methods
+        ? Object.values(errors.methods)
+            .flatMap((m) => Object.values(m))
+            .find(Boolean)
+        : undefined;
+      toast.error(
+        errors.country ||
+          errors.payoutCurrency ||
+          errors.form ||
+          firstMethodErr ||
+          errors.idFile ||
+          "Please fix the highlighted payout details.",
+      );
+      return;
+    }
+
+    setValidationErrors({});
     setLoading(true);
 
     try {
       if (!creator?.handle || !uid) {
         toast.error("Creator profile is not ready");
-        setLoading(false);
         return;
       }
 
-      if (creator.verified === true || creator.verificationStatus === "approved") {
-        toast.info("Your account is already verified");
-        setLoading(false);
-        return;
-      }
+      const preferredMethod = getPreferredPayoutMethod(normalizedMethods);
+      const countryCode = selectedCountry?.code?.toUpperCase() || values.country.trim().toUpperCase();
+      const payoutCurrency = values.payoutCurrency.trim().toUpperCase();
 
-      if (!idFile) {
-        toast.error("Please upload an identity document");
-        setLoading(false);
+      if (isAlreadyVerified) {
+        const currentUser = auth.currentUser;
+        if (!currentUser) {
+          toast.error("Please sign in again to update payout services.");
+          return;
+        }
+        const token = await currentUser.getIdToken();
+        const res = await fetch("/api/creators/payout-methods", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            country: countryCode,
+            payoutCurrency,
+            payoutMethods: normalizedMethods,
+            preferredPayoutMethodId: preferredMethod?.id || "",
+          }),
+        });
+        const payload = (await res.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+        if (!res.ok) {
+          toast.error(payload?.error || "Failed to update payout services");
+          return;
+        }
+
+        window.dispatchEvent(new Event("agaseke:refresh-auth"));
+        userEditedRef.current = false;
+        setEditingOverride(false);
+        toast.success("Payout services updated!");
         return;
       }
 
       if (await hasPendingVerificationRequest(uid)) {
         toast.error("You already have a pending verification request");
-        setLoading(false);
         return;
       }
 
-      const uploadResult = await uploadVerificationDocument(idFile, creator.handle);
+      const uploadResult = await uploadVerificationDocument(idFile!, creator.handle);
       const idDocumentValue = storedAssetValue(uploadResult);
-
       const creatorEmail =
         typeof creatorRecord?.email === "string" && creatorRecord.email.trim()
           ? creatorRecord.email.trim()
           : user?.email || "";
+      const legacy = toLegacyPayoutFields(
+        preferredMethod,
+        countryCode,
+        payoutCurrency,
+      );
 
       const payload: Record<string, unknown> = {
-        schemaVersion: 2,
+        schemaVersion: 3,
         uid,
         creatorHandle: creator.handle,
         handle: creator.handle,
         creatorName: creator.name || creator.handle,
         email: creatorEmail,
-        phoneNumber: phoneNumber || creator.payoutNumber || "",
-        phoneVerified,
-        country: values.country.trim(),
-        bankName: values.bankName.trim(),
-        accountName: values.accountName.trim(),
-        accountNumber: values.accountNumber.trim(),
-        swiftCode: values.swiftCode.trim() || "N/A",
-        payoutPreference: values.payoutPreference,
+        country: countryCode,
+        payoutCurrency,
+        payoutMethods: normalizedMethods,
+        preferredPayoutMethodId: preferredMethod?.id || "",
+        phoneNumber: legacy.phoneNumber || creator.payoutNumber || "",
+        phoneCode: legacy.phoneCode,
+        phoneVerified: Boolean(creator.phoneVerified),
+        bankName: legacy.bankName,
+        accountName: legacy.accountName,
+        accountNumber: legacy.accountNumber,
+        swiftCode: legacy.swiftCode || "N/A",
+        routingCode: legacy.routingCode,
+        iban: legacy.iban,
+        bankCountry: legacy.bankCountry,
+        payoutPreference: legacy.payoutPreference,
         status: "pending",
         idDocumentUrl: idDocumentValue,
         idDocumentKey: uploadResult.key,
         idDocumentVisibility: uploadResult.visibility,
-        idDocumentName: idFile.name,
-        idDocumentMimeType: idFile.type || "",
+        idDocumentName: idFile!.name,
+        idDocumentMimeType: idFile!.type || "",
       };
 
       await submitVerificationRequest(payload, String(creator.handle));
@@ -245,19 +628,22 @@ export function useVerification(): VerificationFlowProps {
           creatorHandle: creator.handle,
           creatorName: creator.name || creator.handle,
           email: creatorEmail,
-          phoneNumber: phoneNumber || creator.payoutNumber || "",
-          accountName: values.accountName.trim(),
-          bankName: values.bankName.trim(),
-          accountNumber: values.accountNumber.trim(),
-          country: values.country.trim(),
-          payoutPreference: values.payoutPreference,
-          swiftCode: values.swiftCode.trim() || "N/A",
+          phoneNumber: legacy.phoneNumber || creator.payoutNumber || "",
+          accountName: legacy.accountName,
+          bankName: legacy.bankName,
+          accountNumber: legacy.accountNumber,
+          country: countryCode,
+          payoutCurrency,
+          payoutPreference: legacy.payoutPreference,
+          swiftCode: legacy.swiftCode || "N/A",
+          payoutMethodsCount: normalizedMethods.length,
         });
       } catch (emailErr) {
         console.warn("Verification submitted but admin email failed:", emailErr);
       }
 
       toast.success("Submission Successful");
+      userEditedRef.current = false;
       setEditingOverride(false);
     } catch {
       toast.error("Error submitting");
@@ -269,22 +655,32 @@ export function useVerification(): VerificationFlowProps {
   return {
     status,
     isEditing,
+    isAlreadyVerified,
     onStartEditing: () => setEditingOverride(true),
+    onCancelEditing: () => {
+      userEditedRef.current = false;
+      setValidationErrors({});
+      setEditingOverride(false);
+    },
     values,
-    onValueChange,
+    countries,
+    currencies,
+    countryCurrencies,
+    referenceLoading,
+    legacySummary,
+    validationErrors,
+    onCountryChange,
+    onPayoutCurrencyChange,
+    onAddMethod,
+    onRemoveMethod,
+    onSelectPreferred,
+    onMethodTypeChange,
+    onBankFieldChange,
+    onMobileMoneyFieldChange,
     idFile,
-    onFileChange: setIdFile,
+    onFileChange,
     loading,
     onSubmit,
-    phoneNumber,
-    onPhoneChange: setPhoneInput,
-    phoneVerified,
-    otpSent,
-    otpCode,
-    onOtpChange: setOtpCode,
-    otpBusy,
-    onSendOtp,
-    onVerifyOtp,
     rejectionReason,
   };
 }

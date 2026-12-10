@@ -40,32 +40,55 @@ const onboardingProps: OnboardingFlowProps = {
   onRetryLocation: vi.fn(),
 };
 
+const sampleCountries = [
+  { id: "rw", code: "RW", name: "Rwanda", flag: "🇷🇼", phoneCode: "+250" },
+  { id: "ke", code: "KE", name: "Kenya", flag: "🇰🇪", phoneCode: "+254" },
+];
+
+const sampleCurrencies = [
+  { id: "rwf", code: "RWF", name: "Rwandan Franc", symbol: "FRw", enabled: true },
+  { id: "usd", code: "USD", name: "US Dollar", symbol: "$", enabled: true },
+];
+
 const verificationProps: VerificationFlowProps = {
   status: null,
   isEditing: true,
+  isAlreadyVerified: false,
   onStartEditing: vi.fn(),
+  onCancelEditing: vi.fn(),
   values: {
-    payoutPreference: "momo",
     country: "RW",
-    bankName: "MTN Mobile Money",
-    accountName: "Aline Uwase",
-    accountNumber: "780000000",
-    swiftCode: "",
+    payoutCurrency: "RWF",
+    payoutMethods: [
+      {
+        id: "pm_1",
+        type: "mobile_money",
+        isPreferred: true,
+        mobileMoney: {
+          provider: "MTN Mobile Money",
+          accountName: "Aline Uwase",
+          phoneCode: "+250",
+          phoneNumber: "780000000",
+          fullPhoneNumber: "+250780000000",
+        },
+      },
+    ],
   },
-  onValueChange: vi.fn(),
+  countries: sampleCountries,
+  currencies: sampleCurrencies,
+  countryCurrencies: [{ countryCode: "RW", currencyCode: "RWF", isDefault: true }],
+  onCountryChange: vi.fn(),
+  onPayoutCurrencyChange: vi.fn(),
+  onAddMethod: vi.fn(),
+  onRemoveMethod: vi.fn(),
+  onSelectPreferred: vi.fn(),
+  onMethodTypeChange: vi.fn(),
+  onBankFieldChange: vi.fn(),
+  onMobileMoneyFieldChange: vi.fn(),
   idFile: null,
   onFileChange: vi.fn(),
   loading: false,
   onSubmit: vi.fn(),
-  phoneNumber: "+250 780 000 000",
-  onPhoneChange: vi.fn(),
-  phoneVerified: false,
-  otpSent: false,
-  otpCode: "",
-  onOtpChange: vi.fn(),
-  otpBusy: null,
-  onSendOtp: vi.fn(),
-  onVerifyOtp: vi.fn(),
 };
 
 describe("onboarding flow", () => {
@@ -103,29 +126,132 @@ describe("onboarding flow", () => {
 });
 
 describe("verification flow", () => {
-  it("labels every payout field and the document upload", () => {
+  it("renders DB country combobox, payout currency, payout methods, and document upload without phone OTP", () => {
     render(<VerificationFlow {...verificationProps} />);
 
-    expect(screen.getByLabelText(/country/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/account name/i)).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: /country/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/preferred payout currency/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/registered account name/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/identity document/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/verification code/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /send.*code/i }),
+    ).not.toBeInTheDocument();
   });
 
-  it("reveals the code field after requesting a code", () => {
-    render(<VerificationFlow {...verificationProps} otpSent />);
+  it("lets creators add payout methods and mark one as preferred", () => {
+    const onAddMethod = vi.fn();
+    const onSelectPreferred = vi.fn();
 
-    expect(screen.getByLabelText(/verification code/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /verify number/i }));
-    expect(verificationProps.onVerifyOtp).toHaveBeenCalledTimes(1);
-  });
-
-  it("shows a labelled status banner with an update action", () => {
     render(
-      <VerificationFlow {...verificationProps} status="pending" isEditing={false} />,
+      <VerificationFlow
+        {...verificationProps}
+        onAddMethod={onAddMethod}
+        onSelectPreferred={onSelectPreferred}
+        values={{
+          ...verificationProps.values,
+          payoutMethods: [
+            ...verificationProps.values.payoutMethods,
+            {
+              id: "pm_2",
+              type: "bank",
+              isPreferred: false,
+              bank: {
+                accountHolderName: "Aline Uwase",
+                bankName: "Bank of Kigali",
+                accountNumber: "400123456789",
+                swiftBic: "BKIGRWRW",
+                bankCountry: "RW",
+              },
+            },
+          ],
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /add bank/i }));
+    expect(onAddMethod).toHaveBeenCalledWith("bank");
+
+    fireEvent.click(screen.getByRole("button", { name: /set as preferred/i }));
+    expect(onSelectPreferred).toHaveBeenCalledWith("pm_2");
+    expect(screen.getByLabelText(/swift \/ bic/i)).toBeInTheDocument();
+  });
+
+  it("warns inline when mobile money phone code does not match selected country", () => {
+    render(
+      <VerificationFlow
+        {...verificationProps}
+        values={{
+          ...verificationProps.values,
+          country: "RW",
+          payoutMethods: [
+            {
+              id: "pm_mismatch",
+              type: "mobile_money",
+              isPreferred: true,
+              mobileMoney: {
+                provider: "M-Pesa",
+                accountName: "Aline Uwase",
+                phoneCode: "+254",
+                phoneNumber: "712345678",
+                fullPhoneNumber: "+254712345678",
+              },
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(
+      screen.getByText(/phone code \(\+254\) must match rwanda \(\+250\)/i),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a labelled pending banner with an update action", () => {
+    const onStartEditing = vi.fn();
+    render(
+      <VerificationFlow
+        {...verificationProps}
+        status="pending"
+        isEditing={false}
+        onStartEditing={onStartEditing}
+      />,
     );
 
     expect(screen.getAllByText(/verification pending/i).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: /update details/i }));
-    expect(verificationProps.onStartEditing).toHaveBeenCalledTimes(1);
+    expect(onStartEditing).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets verified creators keep existing details or open payout services editor without re-uploading ID", () => {
+    const onStartEditing = vi.fn();
+    const { rerender } = render(
+      <VerificationFlow
+        {...verificationProps}
+        status="approved"
+        isAlreadyVerified
+        isEditing={false}
+        onStartEditing={onStartEditing}
+      />,
+    );
+
+    const buttons = screen.getAllByRole("button", { name: /update payout services/i });
+    expect(buttons.length).toBeGreaterThan(0);
+    fireEvent.click(buttons[0]);
+    expect(onStartEditing).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <VerificationFlow
+        {...verificationProps}
+        status="approved"
+        isAlreadyVerified
+        isEditing
+      />,
+    );
+
+    expect(screen.queryByLabelText(/identity document/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /save payout services/i }),
+    ).toBeInTheDocument();
   });
 });

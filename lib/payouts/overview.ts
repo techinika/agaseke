@@ -45,7 +45,10 @@ export function buildPayoutOverview(
   creator: Record<string, unknown>,
   policies: PayoutCurrencyPolicy[],
 ): PayoutOverview {
-  const creatorCurrency = normalizePayoutCurrency(creator.currency);
+  const creatorCurrency =
+    normalizePayoutCurrency(creator.verifiedPayoutCurrency) ??
+    normalizePayoutCurrency(creator.payoutCurrency) ??
+    normalizePayoutCurrency(creator.currency);
   const configured = new Map<PayoutCurrency, PayoutCurrencyPolicy>();
   for (const policy of policies) {
     const code = normalizePayoutCurrency(policy.code);

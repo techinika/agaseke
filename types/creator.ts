@@ -65,6 +65,16 @@ export interface Creator {
   verifiedAccountName?: string;
   verifiedBankName?: string;
   verifiedSwiftCode?: string;
+  verifiedRoutingCode?: string;
+  verifiedIban?: string;
+  verifiedBankCountry?: string;
+  verifiedPhoneCode?: string;
+  verifiedCountry?: string;
+  payoutCurrency?: string;
+  verifiedPayoutCurrency?: string;
+  payoutMethods?: import("./../lib/payouts/methods").PayoutMethod[];
+  preferredPayoutMethodId?: string;
+  payoutMethodsUpdatedAt?: any;
   emailBrandName?: string;
   emailBrandLogo?: string;
   supportThankYouEnabled?: boolean;

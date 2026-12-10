@@ -274,6 +274,17 @@ export default function AdminPayouts() {
                           <span className="ml-2 text-muted-foreground font-mono">
                             {req.accountNumber || "—"}
                           </span>
+                          {(req.swiftCode || req.routingCode || req.bankCountry) && (
+                            <p className="text-[11px] text-muted-foreground font-mono mt-0.5">
+                              {[
+                                req.swiftCode && req.swiftCode !== "N/A" ? `SWIFT: ${req.swiftCode}` : "",
+                                req.routingCode ? `Routing: ${req.routingCode}` : "",
+                                req.bankCountry ? `Country: ${req.bankCountry}` : "",
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </p>
+                          )}
                         </div>
                         {tab !== "pending" && (
                           <div className="flex items-center gap-2">
@@ -376,6 +387,17 @@ export default function AdminPayouts() {
                           <td className="px-4 lg:px-6 py-5">
                             <p className="text-sm font-medium text-foreground">{req.method || "—"} {req.rail ? `• ${String(req.rail).replace("_", " ")}` : ""}</p>
                             <p className="text-xs text-muted-foreground font-mono">{req.accountNumber || "—"}</p>
+                            {(req.swiftCode || req.routingCode || req.bankCountry) && (
+                              <p className="text-[11px] text-muted-foreground font-mono mt-0.5">
+                                {[
+                                  req.swiftCode && req.swiftCode !== "N/A" ? `SWIFT: ${req.swiftCode}` : "",
+                                  req.routingCode ? `Routing: ${req.routingCode}` : "",
+                                  req.bankCountry ? `Country: ${req.bankCountry}` : "",
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </p>
+                            )}
                           </td>
                           <td className="whitespace-nowrap px-4 lg:px-6 py-5 text-right">
                             {tab === "pending" ? (
