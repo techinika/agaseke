@@ -26,6 +26,7 @@ import {
   Menu,
   BookOpen,
   ExternalLink,
+  RefreshCw,
 } from "lucide-react";
 import { db, auth } from "@/db/firebase";
 import {
@@ -63,6 +64,7 @@ import {
   normalizePostImages,
   serializePostImages,
 } from "@/lib/postImages";
+import { isBareMediaKey } from "@/lib/mediaKey";
 
 import { AudienceSelector } from "@/components/parts/dashboard/AudienceSelector";
 import {
@@ -97,11 +99,16 @@ export default function ContentManager() {
 
   const [filePreview, setFilePreview] = useState<string | null>(null);
   const [uploadedUrl, setUploadedUrl] = useState("");
-  const [uploadedImages, setUploadedImages] = useState<string[]>([]);
+  const [uploadedImages, setUploadedImages] = useState<
+    Array<{ storedValue: string; previewUrl?: string; visibility: AssetVisibility | null }>
+  >([]);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [replacingIndex, setReplacingIndex] = useState<number | null>(null);
   const [uploadedVisibility, setUploadedVisibility] = useState<AssetVisibility | null>(
     null,
   );
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const replaceInputRef = useRef<HTMLInputElement>(null);
 
   const [selectedPost, setSelectedPost] = useState<any | null>(null);
   const { mediaSrc } = usePostMediaSrc(selectedPost?.id, !!selectedPost?.isPrivate);
@@ -231,12 +238,25 @@ export default function ContentManager() {
     fetchComments(post.id);
   };
 
+  const isImageEditable =
+    newPost.type === "image" || newPost.type === "text";
+
+  const revokePreviewUrls = (
+    items: Array<{ previewUrl?: string }>,
+  ) => {
+    for (const item of items) {
+      if (item.previewUrl?.startsWith("blob:")) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+    }
+  };
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     e.target.value = "";
     if (files.length === 0) return;
 
-    if (newPost.type === "image") {
+    if (isImageEditable) {
       const remaining = MAX_POST_IMAGES - uploadedImages.length;
       if (remaining <= 0) {
         toast.error(`You can attach up to ${MAX_POST_IMAGES} photos.`);
@@ -244,22 +264,30 @@ export default function ContentManager() {
       }
       const queue = files.slice(0, remaining);
       if (files.length > remaining) {
-        toast.error(`Maximum ${MAX_POST_IMAGES} photos allowed per image post.`);
+        toast.error(`Maximum ${MAX_POST_IMAGES} photos allowed per post.`);
       }
       setIsUploading(true);
+      setUploadProgress(0);
       try {
         for (const file of queue) {
+          const previewUrl = URL.createObjectURL(file);
           const data = await uploadFile(
             file,
             "post_image",
             creator?.handle || "",
             undefined,
             newPost.visibility !== "public" ? "private" : "public",
+            { onProgress: (pct) => setUploadProgress(pct) },
           );
           const stored = storedAssetValue(data);
-          if (!stored) throw new Error("Upload failed");
-          setUploadedImages((prev) => [...prev, stored]);
-          setUploadedVisibility(data.visibility);
+          if (!stored) {
+            URL.revokeObjectURL(previewUrl);
+            throw new Error("Upload failed");
+          }
+          setUploadedImages((prev) => [
+            ...prev,
+            { storedValue: stored, previewUrl, visibility: data.visibility },
+          ]);
         }
         toast.success("Photo(s) uploaded!");
       } catch (err: any) {
@@ -267,6 +295,7 @@ export default function ContentManager() {
         toast.error(err.message || "Failed to upload photo");
       } finally {
         setIsUploading(false);
+        setUploadProgress(null);
       }
       return;
     }
@@ -277,7 +306,7 @@ export default function ContentManager() {
     }
 
     setIsUploading(true);
-    setUploadedUrl("");
+    setUploadProgress(0);
 
     try {
       const assetType =
@@ -292,6 +321,7 @@ export default function ContentManager() {
         creator?.handle || "",
         undefined,
         newPost.visibility !== "public" ? "private" : "public",
+        { onProgress: (pct) => setUploadProgress(pct) },
       );
       const stored = storedAssetValue(data);
       if (stored) {
@@ -304,13 +334,67 @@ export default function ContentManager() {
     } catch (err: any) {
       console.error("Upload error:", err);
       toast.error(err.message || "Failed to upload file");
-      setFilePreview(null);
-      setUploadedUrl("");
-      setUploadedVisibility(null);
     } finally {
       setIsUploading(false);
+      setUploadProgress(null);
     }
   };
+
+  const handleReplaceImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const targetIdx = replacingIndex;
+    e.target.value = "";
+    setReplacingIndex(null);
+    if (!file || targetIdx === null) return;
+
+    setIsUploading(true);
+    setUploadProgress(0);
+    const previewUrl = URL.createObjectURL(file);
+    try {
+      const data = await uploadFile(
+        file,
+        "post_image",
+        creator?.handle || "",
+        undefined,
+        newPost.visibility !== "public" ? "private" : "public",
+        { onProgress: (pct) => setUploadProgress(pct) },
+      );
+      const stored = storedAssetValue(data);
+      if (!stored) {
+        URL.revokeObjectURL(previewUrl);
+        throw new Error("Upload failed");
+      }
+      setUploadedImages((prev) =>
+        prev.map((item, idx) => {
+          if (idx !== targetIdx) return item;
+          if (item.previewUrl?.startsWith("blob:")) {
+            URL.revokeObjectURL(item.previewUrl);
+          }
+          return {
+            storedValue: stored,
+            previewUrl,
+            visibility: data.visibility,
+          };
+        }),
+      );
+      toast.success("Photo updated!");
+    } catch (err: any) {
+      URL.revokeObjectURL(previewUrl);
+      console.error("Replace error:", err);
+      toast.error(err.message || "Failed to replace photo");
+    } finally {
+      setIsUploading(false);
+      setUploadProgress(null);
+    }
+  };
+
+  const isGatedVisibility = newPost.visibility !== "public";
+  const imageVisibilityMismatchCount = isImageEditable
+    ? uploadedImages.filter((img) => {
+        const vis = img.visibility ?? storedAssetVisibility(img.storedValue);
+        return isGatedVisibility ? vis !== "private" : vis === "private";
+      }).length
+    : 0;
 
   const handleAddContent = async () => {
     const user = auth.currentUser;
@@ -320,37 +404,40 @@ export default function ContentManager() {
       toast.error("Select at least one membership tier.");
       return;
     }
-    const hasVisibilityMismatch =
-      newPost.type === "image"
-        ? uploadedImages.some((url) => {
-            const vis = storedAssetVisibility(url);
-            return isGated ? vis !== "private" : vis === "private";
-          })
-        : Boolean(
-            (isGated && uploadedUrl && uploadedVisibility !== "private") ||
-              (!isGated && uploadedVisibility === "private"),
-          );
+
+    const effectiveType = isImageEditable
+      ? uploadedImages.length > 0
+        ? "image"
+        : "text"
+      : newPost.type;
+
+    const hasVisibilityMismatch = isImageEditable
+      ? imageVisibilityMismatchCount > 0
+      : Boolean(
+          uploadedUrl &&
+            ((isGated && uploadedVisibility !== "private") ||
+              (!isGated && uploadedVisibility === "private")),
+        );
 
     if (hasVisibilityMismatch) {
       toast.error(
         isGated
-          ? "Re-upload the file so it is stored privately for gated access."
-          : "Re-upload the file now that the post is public.",
+          ? "Replace or re-upload the media so it is stored privately for gated access."
+          : "Replace or re-upload the media now that the post is public.",
       );
       return;
     }
 
-    const nextContentUrl =
-      newPost.type === "image"
-        ? serializePostImages(uploadedImages)
-        : uploadedUrl || null;
+    const nextContentUrl = isImageEditable
+      ? serializePostImages(uploadedImages.map((img) => img.storedValue))
+      : uploadedUrl || null;
 
     setIsUploading(true);
     try {
       const sharedFields = {
         title: newPost.title,
         description: newPost.description,
-        type: newPost.type,
+        type: effectiveType,
         contentUrl: nextContentUrl,
         isPrivate: isGated,
         visibility: newPost.visibility,
@@ -386,7 +473,7 @@ export default function ContentManager() {
             emailBrandName: creator?.emailBrandName || "",
             creatorHandle: creator?.handle,
             creatorLogoUrl: creator?.emailBrandLogo || creator?.profilePicture || "",
-            contentKind: newPost.type,
+            contentKind: effectiveType,
             contentTitle: newPost.title,
             contentDescription: newPost.description,
             contentType: isGated ? "private" : "public",
@@ -416,6 +503,7 @@ export default function ContentManager() {
       router.push(`/creator/content/articles/${post.id}`);
       return;
     }
+    revokePreviewUrls(uploadedImages);
     setEditingPost(post);
     setNewPost({
       title: post.title || "",
@@ -429,13 +517,20 @@ export default function ContentManager() {
         ? post.requiredTierNames
         : [],
     });
-    const imgs = post.type === "image" ? normalizePostImages(post.contentUrl) : [];
+    const imgs =
+      post.type === "image"
+        ? normalizePostImages(post.contentUrl).map((url) => ({
+            storedValue: url,
+            visibility: storedAssetVisibility(url),
+          }))
+        : [];
     setUploadedImages(imgs);
-    setUploadedUrl(typeof post.contentUrl === "string" ? post.contentUrl : imgs[0] || "");
+    setUploadedUrl(typeof post.contentUrl === "string" ? post.contentUrl : imgs[0]?.storedValue || "");
     setUploadedVisibility(storedAssetVisibility(post.contentUrl));
   };
 
   const resetForm = () => {
+    revokePreviewUrls(uploadedImages);
     setNewPost({
       title: "",
       description: "",
@@ -448,6 +543,8 @@ export default function ContentManager() {
     setUploadedUrl("");
     setUploadedImages([]);
     setUploadedVisibility(null);
+    setUploadProgress(null);
+    setReplacingIndex(null);
   };
 
   const deletePost = async () => {
@@ -951,19 +1048,21 @@ export default function ContentManager() {
                 className="w-full h-32 px-4 py-3 text-sm border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 resize-none"
               />
 
-              {newPost.type === "image" && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              {isImageEditable && (
+                <div className="space-y-3 rounded-lg border border-border bg-muted/40 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground tabular-nums">
                       Photos ({uploadedImages.length}/{MAX_POST_IMAGES})
-                    </label>
+                    </span>
                     {uploadedImages.length < MAX_POST_IMAGES && (
                       <button
                         type="button"
+                        disabled={isUploading}
                         onClick={() => fileInputRef.current?.click()}
-                        className="text-xs font-semibold text-orange-600 hover:underline"
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-orange-600 hover:underline disabled:opacity-50"
                       >
-                        + Add photo
+                        <UploadCloud size={14} />
+                        {uploadedImages.length > 0 ? "Add photo" : "Add 1–3 photos"}
                       </button>
                     )}
                   </div>
@@ -975,34 +1074,152 @@ export default function ContentManager() {
                     accept="image/*"
                     onChange={handleFileChange}
                   />
-                  {uploadedImages.length > 0 && (
-                    <div className="grid grid-cols-3 gap-2">
-                      {uploadedImages.map((imgUrl, idx) => (
-                        <div
-                          key={`${imgUrl}-${idx}`}
-                          className="relative aspect-[4/3] overflow-hidden rounded-lg border border-border bg-muted"
-                        >
-                          <MediaAsset
-                            postId={editingPost.id}
-                            isPrivate={!!editingPost.isPrivate}
-                            url={imgUrl}
-                            alt={`Photo ${idx + 1}`}
-                            className="size-full object-cover"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setUploadedImages((prev) => prev.filter((_, i) => i !== idx))
-                            }
-                            aria-label={`Remove photo ${idx + 1}`}
-                            className="absolute top-1 right-1 flex size-6 items-center justify-center rounded-full bg-black/75 text-white hover:bg-red-600"
-                          >
-                            <X size={12} />
-                          </button>
-                        </div>
-                      ))}
+                  <input
+                    ref={replaceInputRef}
+                    type="file"
+                    hidden
+                    accept="image/*"
+                    onChange={handleReplaceImage}
+                  />
+                  {isUploading && (
+                    <div className="flex items-center gap-2 rounded-lg bg-orange-50 px-3 py-2 text-xs font-medium text-orange-700">
+                      <Loader size={14} className="animate-spin" />
+                      <span className="tabular-nums">
+                        Uploading photo{uploadProgress !== null ? ` (${uploadProgress}%)` : "..."}
+                      </span>
                     </div>
                   )}
+                  {uploadedImages.length > 0 ? (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                      {uploadedImages.map((img, idx) => {
+                        const vis = img.visibility ?? storedAssetVisibility(img.storedValue);
+                        const mismatch = isGatedVisibility
+                          ? vis !== "private"
+                          : vis === "private";
+                        return (
+                          <div
+                            key={`${img.storedValue}-${idx}`}
+                            className={`relative aspect-[4/3] overflow-hidden rounded-lg border bg-muted ${
+                              mismatch ? "border-amber-500 ring-2 ring-amber-400" : "border-border"
+                            }`}
+                          >
+                            {img.previewUrl ? (
+                              <img
+                                src={img.previewUrl}
+                                alt={`Photo ${idx + 1}`}
+                                className="size-full object-cover"
+                              />
+                            ) : (
+                              <MediaAsset
+                                postId={editingPost.id}
+                                isPrivate={
+                                  isBareMediaKey(img.storedValue) || !!editingPost.isPrivate
+                                }
+                                url={img.storedValue}
+                                alt={`Photo ${idx + 1}`}
+                                className="size-full object-cover"
+                              />
+                            )}
+                            <div className="absolute inset-x-1 bottom-1 flex items-center justify-between gap-1">
+                              <button
+                                type="button"
+                                disabled={isUploading}
+                                onClick={() => {
+                                  setReplacingIndex(idx);
+                                  replaceInputRef.current?.click();
+                                }}
+                                aria-label={`Replace photo ${idx + 1}`}
+                                className="inline-flex items-center gap-1 rounded bg-black/80 px-1.5 py-0.5 text-[11px] font-medium text-white hover:bg-orange-600 disabled:opacity-50"
+                              >
+                                <RefreshCw size={10} />
+                                Replace
+                              </button>
+                              {idx > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setUploadedImages((prev) => {
+                                      const next = [...prev];
+                                      const [picked] = next.splice(idx, 1);
+                                      next.unshift(picked);
+                                      return next;
+                                    })
+                                  }
+                                  aria-label={`Set photo ${idx + 1} as cover`}
+                                  className="rounded bg-black/80 px-1.5 py-0.5 text-[11px] font-medium text-white hover:bg-orange-600"
+                                >
+                                  Cover
+                                </button>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setUploadedImages((prev) => {
+                                  const target = prev[idx];
+                                  if (target?.previewUrl?.startsWith("blob:")) {
+                                    URL.revokeObjectURL(target.previewUrl);
+                                  }
+                                  return prev.filter((_, i) => i !== idx);
+                                })
+                              }
+                              aria-label={`Remove photo ${idx + 1}`}
+                              className="absolute top-1 right-1 flex size-6 items-center justify-center rounded-full bg-black/75 text-white hover:bg-red-600"
+                            >
+                              <X size={12} />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : newPost.type === "image" ? (
+                    <p className="text-xs text-muted-foreground">
+                      No photos attached yet. Add 1–3 photos, or save now to keep as a text post.
+                    </p>
+                  ) : null}
+                  {imageVisibilityMismatchCount > 0 && (
+                    <p
+                      role="alert"
+                      className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800"
+                    >
+                      You changed post visibility. Click Replace on the highlighted photo(s) so storage permissions match.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {(newPost.type === "video" || newPost.type === "document") && (
+                <div className="space-y-2 rounded-lg border border-border bg-muted/40 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      {newPost.type === "video" ? "Video file" : "Document file"}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isUploading}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-orange-600 hover:underline disabled:opacity-50"
+                    >
+                      <RefreshCw size={13} />
+                      Replace {newPost.type}
+                    </button>
+                  </div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    hidden
+                    accept={newPost.type === "video" ? "video/*" : ".pdf,.doc,.docx"}
+                    onChange={handleFileChange}
+                  />
+                  {isUploading ? (
+                    <p className="text-xs font-medium text-orange-700 tabular-nums">
+                      Uploading {newPost.type}{uploadProgress !== null ? ` (${uploadProgress}%)` : "..."}
+                    </p>
+                  ) : uploadedUrl ? (
+                    <p className="text-xs text-muted-foreground truncate">
+                      Current file attached
+                    </p>
+                  ) : null}
                 </div>
               )}
 
