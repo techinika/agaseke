@@ -1,6 +1,10 @@
 import * as jose from "jose";
 import { corsHeaders } from "./cors";
 import { requireAuth } from "./auth";
+import { checkSesHealth } from "./ses";
+import { inspectCommsConfig } from "./diagnostics";
+import { isAdminUser } from "./services/helpers";
+import type { Env } from "./types";
 
 export interface HealthEnv {
   FIREBASE_API_KEY: string;
@@ -8,6 +12,14 @@ export interface HealthEnv {
   FIREBASE_CLIENT_EMAIL: string;
   FIREBASE_PRIVATE_KEY: string;
   INTERNAL_AUTH_SECRET?: string;
+}
+
+export interface FirestoreProbeResult {
+  ok: boolean;
+  latencyMs: number;
+  httpStatus: number | null;
+  stage?: string;
+  error?: string;
 }
 
 function json(data: unknown, status: number, origin: string | null, noStore = false): Response {
@@ -48,32 +60,31 @@ function sanitizeMessage(raw: string, maxLen = 180): string {
     .slice(0, maxLen);
 }
 
-async function isAuthorizedProbe(request: Request, env: HealthEnv): Promise<Response | null> {
+async function isAuthorizedProbe(
+  request: Request,
+  env: HealthEnv,
+  requireAdminRole = false,
+): Promise<Response | null> {
   const internal = request.headers.get("X-Internal-Auth");
   if (internal && env.INTERNAL_AUTH_SECRET && timingSafeEqual(internal, env.INTERNAL_AUTH_SECRET)) {
     return null;
   }
 
+  const origin = request.headers.get("origin");
   const auth = await requireAuth(request, env.FIREBASE_API_KEY, env.FIREBASE_PROJECT_ID);
   if (auth instanceof Response) return auth;
+
+  if (requireAdminRole) {
+    const isAdmin = auth.isAdmin || (await isAdminUser(auth.uid, env as Env));
+    if (!isAdmin) {
+      return json({ error: "Insufficient permissions" }, 403, origin, true);
+    }
+  }
+
   return null;
 }
 
-export async function handleHealthRequest(
-  request: Request,
-  env: HealthEnv,
-  service: string,
-): Promise<Response> {
-  const origin = request.headers.get("origin");
-  const url = new URL(request.url);
-
-  if (url.searchParams.get("check") !== "db") {
-    return json({ status: "ok", service }, 200, origin, false);
-  }
-
-  const authErr = await isAuthorizedProbe(request, env);
-  if (authErr) return authErr;
-
+export async function probeFirestoreHealth(env: HealthEnv): Promise<FirestoreProbeResult> {
   const startedAt = Date.now();
   const missing: string[] = [];
   if (!env.FIREBASE_PROJECT_ID?.trim()) missing.push("FIREBASE_PROJECT_ID");
@@ -81,22 +92,13 @@ export async function handleHealthRequest(
   if (!env.FIREBASE_PRIVATE_KEY?.trim()) missing.push("FIREBASE_PRIVATE_KEY");
 
   if (missing.length > 0) {
-    return json(
-      {
-        status: "degraded",
-        service,
-        firestore: {
-          ok: false,
-          latencyMs: Date.now() - startedAt,
-          httpStatus: null,
-          stage: "config",
-          error: `Missing Firestore configuration: ${missing.join(", ")}`,
-        },
-      },
-      503,
-      origin,
-      true,
-    );
+    return {
+      ok: false,
+      latencyMs: Date.now() - startedAt,
+      httpStatus: null,
+      stage: "config",
+      error: `Missing Firestore configuration: ${missing.join(", ")}`,
+    };
   }
 
   try {
@@ -135,42 +137,24 @@ export async function handleHealthRequest(
       } catch {
         // Keep HTTP status message
       }
-      return json(
-        {
-          status: "degraded",
-          service,
-          firestore: {
-            ok: false,
-            latencyMs: Date.now() - startedAt,
-            httpStatus: tokenRes.status,
-            stage: "oauth",
-            error: sanitizeMessage(reason),
-          },
-        },
-        503,
-        origin,
-        true,
-      );
+      return {
+        ok: false,
+        latencyMs: Date.now() - startedAt,
+        httpStatus: tokenRes.status,
+        stage: "oauth",
+        error: sanitizeMessage(reason),
+      };
     }
 
     const tokenData = (await tokenRes.json()) as { access_token?: string };
     if (!tokenData.access_token) {
-      return json(
-        {
-          status: "degraded",
-          service,
-          firestore: {
-            ok: false,
-            latencyMs: Date.now() - startedAt,
-            httpStatus: 502,
-            stage: "oauth",
-            error: "OAuth token endpoint returned no access token",
-          },
-        },
-        503,
-        origin,
-        true,
-      );
+      return {
+        ok: false,
+        latencyMs: Date.now() - startedAt,
+        httpStatus: 502,
+        stage: "oauth",
+        error: "OAuth token endpoint returned no access token",
+      };
     }
 
     const firestoreUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
@@ -193,55 +177,85 @@ export async function handleHealthRequest(
       } catch {
         // Keep HTTP status message
       }
-      return json(
-        {
-          status: "degraded",
-          service,
-          firestore: {
-            ok: false,
-            latencyMs: Date.now() - startedAt,
-            httpStatus: fsRes.status,
-            stage: "firestore",
-            error: sanitizeMessage(detail),
-          },
-        },
-        503,
-        origin,
-        true,
-      );
+      return {
+        ok: false,
+        latencyMs: Date.now() - startedAt,
+        httpStatus: fsRes.status,
+        stage: "firestore",
+        error: sanitizeMessage(detail),
+      };
     }
 
-    return json(
-      {
-        status: "ok",
-        service,
-        firestore: {
-          ok: true,
-          latencyMs: Date.now() - startedAt,
-          httpStatus: fsRes.status,
-        },
-      },
-      200,
-      origin,
-      true,
-    );
+    return {
+      ok: true,
+      latencyMs: Date.now() - startedAt,
+      httpStatus: fsRes.status,
+    };
   } catch (err: unknown) {
     const rawMsg = err instanceof Error ? err.message : "Firestore connectivity probe failed";
+    return {
+      ok: false,
+      latencyMs: Date.now() - startedAt,
+      httpStatus: null,
+      stage: "network",
+      error: sanitizeMessage(rawMsg || "Firestore probe error"),
+    };
+  }
+}
+
+export async function handleHealthRequest(
+  request: Request,
+  env: HealthEnv,
+  service: string,
+): Promise<Response> {
+  const origin = request.headers.get("origin");
+  const url = new URL(request.url);
+  const check = url.searchParams.get("check");
+  const wantsCommsDiagnostics = url.pathname === "/diagnostics" || check === "comms";
+
+  if (!wantsCommsDiagnostics && check !== "db") {
+    return json({ status: "ok", service }, 200, origin, false);
+  }
+
+  const authErr = await isAuthorizedProbe(request, env, wantsCommsDiagnostics);
+  if (authErr) return authErr;
+
+  if (wantsCommsDiagnostics) {
+    const fullEnv = env as Env;
+    const environment = inspectCommsConfig(fullEnv);
+    const [firestore, ses] = await Promise.all([
+      probeFirestoreHealth(env),
+      checkSesHealth(fullEnv),
+    ]);
+
+    const ok = environment.summary.ok && firestore.ok && ses.ok;
     return json(
       {
-        status: "degraded",
+        status: ok ? "ok" : "degraded",
         service,
-        firestore: {
-          ok: false,
-          latencyMs: Date.now() - startedAt,
-          httpStatus: null,
-          stage: "network",
-          error: sanitizeMessage(rawMsg || "Firestore probe error"),
-        },
+        checkedAt: new Date().toISOString(),
+        queueBound: Boolean(
+          fullEnv.AGASEKE_EMAIL_QUEUE && typeof fullEnv.AGASEKE_EMAIL_QUEUE.send === "function",
+        ),
+        environment,
+        firestore,
+        ses,
       },
-      503,
+      ok ? 200 : 503,
       origin,
       true,
     );
   }
+
+  const firestore = await probeFirestoreHealth(env);
+  return json(
+    {
+      status: firestore.ok ? "ok" : "degraded",
+      service,
+      firestore,
+    },
+    firestore.ok ? 200 : 503,
+    origin,
+    true,
+  );
 }

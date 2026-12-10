@@ -2,19 +2,21 @@
 
 import React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Globe2, HandCoins, Link2, Tags, Wrench } from "lucide-react";
+import { Globe2, HandCoins, Link2, Mail, Tags, Wrench } from "lucide-react";
 import { Tabs } from "@/components/ui";
 import AdminCurrenciesPage from "./AdminCurrenciesPage";
 import AdminCountriesPage from "./AdminCountriesPage";
 import AdminCountryCurrenciesPage from "./AdminCountryCurrenciesPage";
 import AdminCategoriesPage from "./AdminCategoriesPage";
 import AdminMaintenanceTab from "./AdminMaintenanceTab";
+import AdminEmailCommsTab from "./AdminEmailCommsTab";
 
 const CONFIG_TABS = [
   "currencies",
   "countries",
   "country-currencies",
   "categories",
+  "email",
   "maintenance",
 ] as const;
 
@@ -54,7 +56,7 @@ export default function AdminConfigHub() {
             Config
           </h1>
           <p className="mt-1 text-label text-muted-fg">
-            Manage supported currencies, countries, currency mappings, and creator categories.
+            Manage supported currencies, countries, currency mappings, email service diagnostics, and creator categories.
           </p>
         </header>
 
@@ -69,6 +71,7 @@ export default function AdminConfigHub() {
             { id: "countries", label: "Countries", icon: <Globe2 size={16} /> },
             { id: "country-currencies", label: "Mappings", icon: <Link2 size={16} /> },
             { id: "categories", label: "Categories", icon: <Tags size={16} /> },
+            { id: "email", label: "Email & Comms", icon: <Mail size={16} /> },
             { id: "maintenance", label: "Scripts", icon: <Wrench size={16} /> },
           ]}
         />
@@ -77,6 +80,7 @@ export default function AdminConfigHub() {
         {activeTab === "countries" && <AdminCountriesPage embedded />}
         {activeTab === "country-currencies" && <AdminCountryCurrenciesPage embedded />}
         {activeTab === "categories" && <AdminCategoriesPage embedded />}
+        {activeTab === "email" && <AdminEmailCommsTab />}
         {activeTab === "maintenance" && <AdminMaintenanceTab />}
       </div>
     </div>

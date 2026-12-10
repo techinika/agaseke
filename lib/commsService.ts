@@ -6,7 +6,9 @@ export type EmailPurpose =
   | "gathering_undo" | "message_new" | "message_digest" | "store_order" | "store_status"
   | "support_received" | "support_thank_you" | "payout_processed" | "content_new" | "content_comment" | "content_likes_milestone" | "verification_request"
   | "withdrawal_request"
-  | "verification_feedback" | "broadcast";
+  | "verification_feedback"
+  | "broadcast"
+  | "test_email";
 
 export interface CommsResponse {
   success: boolean;
@@ -14,6 +16,12 @@ export interface CommsResponse {
   purpose: EmailPurpose;
   recipientCount: number;
   queued?: boolean;
+  delivery?: {
+    from: string;
+    to: string[];
+    region: string;
+    durationMs: number;
+  };
 }
 
 export const COMMS_WORKER_URL =
@@ -42,12 +50,15 @@ export async function sendCommsEmail(
   });
 
   if (!res.ok) {
-    let errorMessage = "Failed to send email";
+    let errorMessage = `Failed to send email (${res.status})`;
     try {
-      const errData = await res.json();
-      errorMessage = errData.error || `Failed to send email (${res.status})`;
+      const errData = (await res.json()) as { error?: string; hint?: string };
+      errorMessage = errData.error || errorMessage;
+      if (errData.hint) {
+        errorMessage = `${errorMessage} (${errData.hint})`;
+      }
     } catch {
-      errorMessage = "Failed to send email";
+      errorMessage = `Failed to send email (${res.status})`;
     }
     throw new Error(errorMessage);
   }

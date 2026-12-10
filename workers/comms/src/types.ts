@@ -27,7 +27,8 @@ export type EmailPurpose =
   | "withdrawal_request"
   | "verification_feedback"
   | "broadcast"
-  | "subscription_renewal_reminder";
+  | "subscription_renewal_reminder"
+  | "test_email";
 
 export interface Env {
   FIREBASE_API_KEY: string;
@@ -73,6 +74,12 @@ export interface CommsResponse {
   purpose: EmailPurpose;
   recipientCount: number;
   queued?: boolean;
+  delivery?: {
+    from: string;
+    to: string[];
+    region: string;
+    durationMs: number;
+  };
 }
 
 export interface EmailTemplateData {

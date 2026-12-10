@@ -14,6 +14,7 @@ import { sendBookingReminders } from "./services/bookingReminder";
 import { timingSafeEqualString, verifyAwsSnsSignature } from "./snsVerify";
 import { escapeHtml, stripHeaderNewlines } from "./services/sanitize";
 import { fetchCreatorEmail, fetchCreatorRecord, isAdminUser } from "./services/helpers";
+import { classifyCommsError } from "./diagnostics";
 
 function getClientIp(request: Request): string {
   return request.headers.get("CF-Connecting-IP") ||
@@ -70,6 +71,7 @@ const BULK_PURPOSES = new Set(["broadcast", "message_digest", "content_new"]);
 const ADMIN_ONLY_PURPOSES = new Set<EmailPurpose>([
   "verification_feedback",
   "payout_processed",
+  "test_email",
 ]);
 
 const SERVER_ONLY_PURPOSES = new Set<EmailPurpose>([
@@ -109,7 +111,7 @@ async function authorizeCommsRequest(
   auth: { uid: string; email: string | null; isAdmin: boolean },
   req: Partial<CommsRequest>,
   origin: string | null,
-): Promise<{ req: CommsRequest } | Response> {
+): Promise<{ req: CommsRequest; isAdmin: boolean } | Response> {
   const purpose = req.purpose as EmailPurpose;
   const service = getService(purpose);
   if (!service) {
@@ -137,6 +139,7 @@ async function authorizeCommsRequest(
         bcc: req.bcc,
         data: rawData,
       },
+      isAdmin: true,
     };
   }
 
@@ -160,6 +163,7 @@ async function authorizeCommsRequest(
         bcc: req.bcc,
         data: rawData,
       },
+      isAdmin,
     };
   }
 
@@ -175,6 +179,7 @@ async function authorizeCommsRequest(
         bcc: req.bcc,
         data: rawData,
       },
+      isAdmin,
     };
   }
 
@@ -191,12 +196,12 @@ async function authorizeCommsRequest(
     if (!auth.email || !requestedEmail || requestedEmail !== auth.email.trim().toLowerCase()) {
       return json({ error: "Insufficient permissions" }, 403, origin);
     }
-    return { req: sanitizedReq };
+    return { req: sanitizedReq, isAdmin };
   }
 
   if (CREATOR_OWNED_PURPOSES.has(purpose) || (purpose === "broadcast" && requestedHandle)) {
     if (isAdmin) {
-      return { req: sanitizedReq };
+      return { req: sanitizedReq, isAdmin };
     }
 
     const requestedCreatorId =
@@ -230,7 +235,7 @@ async function authorizeCommsRequest(
       rawData.creatorEmail = auth.email || creatorRecord.email || "";
     }
 
-    return { req: sanitizedReq };
+    return { req: sanitizedReq, isAdmin };
   }
 
   if (SUPPORTER_TO_CREATOR_PURPOSES.has(purpose)) {
@@ -268,7 +273,7 @@ async function authorizeCommsRequest(
     rawData.creatorUid = creatorRecord.uid;
     rawData.creatorHandle = creatorRecord.handle;
     rawData.creatorEmail = canonicalEmail;
-    return { req: sanitizedReq };
+    return { req: sanitizedReq, isAdmin };
   }
 
   return json({ error: "Insufficient permissions" }, 403, origin);
@@ -374,12 +379,14 @@ async function sendEmailBatch(
   enrichedData: Record<string, unknown>,
   env: Env,
   uid = "",
-): Promise<{ lastId?: string; count: number }> {
+): Promise<{ lastId?: string; count: number; from: string }> {
   const appUrl = env.APP_URL || "https://agaseke.me";
   const resolvedSender = service.resolveSender
     ? await service.resolveSender(enrichedData, env)
     : undefined;
-  const from = resolvedSender || `${env.FROM_NAME} <${env.FROM_EMAIL}>`;
+  const fromName = (env.FROM_NAME || "").trim() || "Agaseke";
+  const fromEmail = (env.FROM_EMAIL || "").trim();
+  const from = resolvedSender || `${fromName} <${fromEmail}>`;
 
   const templateData = await service.buildTemplateData(enrichedData, env);
   const subject = service.buildSubject(enrichedData);
@@ -441,7 +448,7 @@ async function sendEmailBatch(
     }),
   );
 
-  return { lastId, count: allRecipients.length };
+  return { lastId, count: allRecipients.length, from };
 }
 
 async function sendEmail(
@@ -449,6 +456,7 @@ async function sendEmail(
   env: Env,
   auth: { uid: string; email: string | null },
 ): Promise<CommsResponse> {
+  const startedAt = Date.now();
   const service = getService(req.purpose);
   if (!service) throw new Error(`Unknown purpose: ${req.purpose}`);
 
@@ -528,6 +536,16 @@ async function sendEmail(
     purpose: req.purpose,
     recipientCount: result.count,
     queued: false,
+    ...(req.purpose === "test_email"
+      ? {
+          delivery: {
+            from: result.from,
+            to: allRecipients,
+            region: (env.AWS_REGION || "eu-north-1").trim(),
+            durationMs: Date.now() - startedAt,
+          },
+        }
+      : {}),
   };
 }
 
@@ -580,7 +598,7 @@ async function handleWebhook(request: Request, env: Env): Promise<Response> {
   return json({ received: true }, 200);
 }
 
-export default {
+const commsWorker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     try {
       const origin = request.headers.get("origin");
@@ -590,7 +608,10 @@ export default {
         return new Response(null, { status: 204, headers: corsHeaders(origin) });
       }
 
-      if (url.pathname === "/health" && request.method === "GET") {
+      if (
+        (url.pathname === "/health" || url.pathname === "/diagnostics") &&
+        request.method === "GET"
+      ) {
         return handleHealthRequest(request, env, "agaseke-comms");
       }
 
@@ -604,6 +625,7 @@ export default {
         return handleWebhook(request, env);
       }
 
+      let callerIsAdmin = false;
       try {
         const limited = isRateLimited(request, 20, 60000, origin);
         if (limited) return limited;
@@ -617,6 +639,7 @@ export default {
           ? { uid: "internal", email: null, isAdmin: true }
           : await requireAuth(request, env.FIREBASE_API_KEY, env.FIREBASE_PROJECT_ID);
         if (auth instanceof Response) return auth;
+        callerIsAdmin = isInternal || auth.isAdmin;
 
         const body = (await request.json().catch(() => null)) as Partial<CommsRequest> | null;
         if (!body || !body.purpose || !body.data) {
@@ -625,12 +648,38 @@ export default {
 
         const authorized = await authorizeCommsRequest(env, auth, body, origin);
         if (authorized instanceof Response) return authorized;
+        callerIsAdmin = callerIsAdmin || authorized.isAdmin;
 
         const result = await sendEmail(authorized.req, env, auth);
         return json(result, 200, origin);
       } catch (err: unknown) {
         console.error("Comms error:", request.method, request.url, err);
-        return json({ error: "Internal server error" }, 500, origin);
+        const classified = classifyCommsError(err);
+        if (callerIsAdmin) {
+          return json(
+            {
+              error: classified.error,
+              code: classified.code,
+              stage: classified.stage,
+              sesStatus: classified.sesStatus,
+              awsCode: classified.awsCode,
+              hint: classified.hint,
+            },
+            classified.httpStatus,
+            origin,
+          );
+        }
+        return json(
+          {
+            error:
+              classified.stage === "validation"
+                ? classified.error
+                : "Unable to process email request",
+            ...(classified.stage === "validation" ? { code: classified.code } : {}),
+          },
+          classified.stage === "validation" ? 400 : 500,
+          origin,
+        );
       }
     } finally {
       drainPending(ctx);
@@ -679,3 +728,5 @@ export default {
     }
   },
 };
+
+export default commsWorker;
