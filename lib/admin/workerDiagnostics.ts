@@ -184,6 +184,9 @@ export async function probeWorkerHealth(
   const headers: Record<string, string> = {
     Accept: "application/json",
   };
+  if (typeof window === "undefined") {
+    headers["User-Agent"] = "Agaseke-Admin-Diagnostics/1.0";
+  }
   if (options.internalAuthSecret?.trim()) {
     headers["X-Internal-Auth"] = options.internalAuthSecret.trim();
   }
@@ -253,6 +256,31 @@ export async function probeWorkerHealth(
     }
 
     if (res.status === 401 || res.status === 403) {
+      const cfMitigated = res.headers?.get?.("cf-mitigated");
+      const contentType = (res.headers?.get?.("content-type") || "").toLowerCase();
+      const isEdgeWafBlock =
+        res.status === 403 &&
+        payload === null &&
+        (Boolean(cfMitigated) ||
+          contentType.includes("text/html") ||
+          /<!doctype html|<html|cloudflare|attention required|just a moment/i.test(rawText) ||
+          rawText.trim().length > 0);
+
+      if (isEdgeWafBlock) {
+        return {
+          ...worker,
+          workerReachable: false,
+          firestoreStatus: "unreachable",
+          httpStatus: res.status,
+          firestoreHttpStatus: null,
+          stage: "waf",
+          latencyMs: elapsedMs,
+          error:
+            "Blocked by Cloudflare WAF / Bot Fight Mode before reaching worker (HTTP 403). Add a Cloudflare WAF Skip rule for /health.",
+          checkedAt,
+        };
+      }
+
       return {
         ...worker,
         workerReachable: true,

@@ -554,35 +554,66 @@ async function handlePrivateAsset(
   env: Env,
   url: URL,
 ): Promise<Response> {
+  const origin = request.headers.get("origin");
   if (!env.UPLOADS_PRIVATE_BUCKET) {
-    return json({ error: "Private media storage is not configured" }, 503);
-  }
-  if (!env.MEDIA_SIGNING_SECRET) {
-    return json({ error: "Private media signing is not configured" }, 503);
+    return json({ error: "Private media storage is not configured" }, 503, origin);
   }
 
   let key: string;
   try {
     key = decodeURIComponent(url.pathname.replace(/^\/private\//, ""));
   } catch {
-    return json({ error: "Invalid media key" }, 400);
+    return json({ error: "Invalid media key" }, 400, origin);
   }
   if (!isValidPrivateKey(key)) {
-    return json({ error: "Invalid media key" }, 400);
+    return json({ error: "Invalid media key" }, 400, origin);
   }
 
   const exp = Number(url.searchParams.get("exp") || 0);
   const sig = url.searchParams.get("sig") || "";
 
-  const valid = await verifyMediaKeySignature(env.MEDIA_SIGNING_SECRET, key, exp, sig);
-  if (!valid) {
-    return json({ error: "Link expired or invalid" }, 403);
+  let authorized = false;
+
+  if (env.MEDIA_SIGNING_SECRET && sig && Number.isFinite(exp)) {
+    authorized = await verifyMediaKeySignature(
+      env.MEDIA_SIGNING_SECRET,
+      key,
+      exp,
+      sig,
+    );
+  }
+
+  if (!authorized && env.INTERNAL_AUTH_SECRET) {
+    const internalHeader = (request.headers.get("x-internal-auth") || "").trim();
+    if (internalHeader && timingSafeEqualString(env.INTERNAL_AUTH_SECRET, internalHeader)) {
+      authorized = true;
+    }
+  }
+
+  if (!authorized && request.headers.get("authorization")) {
+    const authResult = await requireAuth(
+      request,
+      env.FIREBASE_API_KEY,
+      env.FIREBASE_PROJECT_ID,
+    );
+    if (!(authResult instanceof Response)) {
+      if (authResult.isAdmin || (await isUploadAdminUser(env, authResult.uid))) {
+        authorized = true;
+      }
+    }
+  }
+
+  if (!authorized) {
+    if (!env.MEDIA_SIGNING_SECRET && !request.headers.get("authorization")) {
+      return json({ error: "Private media signing is not configured" }, 503, origin);
+    }
+    return json({ error: "Link expired or invalid" }, 403, origin);
   }
 
   const object = await env.UPLOADS_PRIVATE_BUCKET.get(key, {
     range: request.headers,
   });
-  if (!object) return json({ error: "Not found" }, 404);
+  if (!object) return json({ error: "Not found" }, 404, origin);
 
   const headers = new Headers();
   object.writeHttpMetadata(headers);
@@ -591,6 +622,9 @@ async function handlePrivateAsset(
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Referrer-Policy", "no-referrer");
   headers.set("Accept-Ranges", "bytes");
+  for (const [k, v] of Object.entries(corsHeaders(origin))) {
+    headers.set(k, v);
+  }
 
   const isHead = request.method === "HEAD";
   if (isHead) await object.body.cancel();

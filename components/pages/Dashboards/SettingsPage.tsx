@@ -1128,7 +1128,7 @@ export default function CreatorSettings() {
                         Send signed-in supporters an automatic thank-you email,
                         newsletters, and broadcasts from{" "}
                         <span className="font-semibold text-fg">
-                          {creatorData?.handle}@comms.agaseke.me
+                          {creatorData?.handle}@mail.agaseke.me
                         </span>
                         .
                       </p>
@@ -1164,7 +1164,7 @@ export default function CreatorSettings() {
                   >
                     <div className="space-y-1 rounded-control border border-line bg-surface-sunken px-3.5 py-2.5 text-caption text-muted-fg">
                       <p className="truncate font-semibold text-fg">
-                        {creatorData?.handle}@comms.agaseke.me
+                        {creatorData?.handle}@mail.agaseke.me
                       </p>
                       <p className="text-caption text-muted-fg">
                         Used for supporter thank-you emails, newsletters &amp; broadcasts

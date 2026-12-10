@@ -8,6 +8,7 @@ import {
   UploadCloud,
   Lock,
   Globe,
+  X,
 } from "lucide-react";
 import { db } from "@/db/firebase";
 import {
@@ -19,6 +20,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/auth/AuthContext";
 import { useRouter } from "next/navigation";
 import { uploadFile, storedAssetValue, type AssetVisibility } from "@/lib/uploadService";
+import { MAX_POST_IMAGES, serializePostImages } from "@/lib/postImages";
 
 export default function PostForm() {
   const { creator } = useAuth();
@@ -35,17 +37,69 @@ export default function PostForm() {
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadedUrl, setUploadedUrl] = useState("");
   const [uploadedVisibility, setUploadedVisibility] = useState<AssetVisibility | null>(null);
+  const [imageItems, setImageItems] = useState<
+    Array<{ storedValue: string; previewUrl: string; visibility: AssetVisibility }>
+  >([]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (files.length === 0) return;
 
+    if (newPost.type === "image") {
+      const remaining = MAX_POST_IMAGES - imageItems.length;
+      if (remaining <= 0) {
+        toast.error(`You can attach up to ${MAX_POST_IMAGES} photos.`);
+        return;
+      }
+      const queue = files.slice(0, remaining);
+      if (files.length > remaining) {
+        toast.error(
+          `Maximum ${MAX_POST_IMAGES} photos allowed per post. Uploading the first ${remaining}.`,
+        );
+      }
+
+      setIsUploading(true);
+      try {
+        for (const file of queue) {
+          setUploadProgress(0);
+          const previewUrl = URL.createObjectURL(file);
+          const data = await uploadFile(
+            file,
+            "post_image",
+            creator?.handle || "",
+            undefined,
+            newPost.isPrivate ? "private" : "public",
+            { onProgress: (pct) => setUploadProgress(pct) },
+          );
+          const stored = storedAssetValue(data);
+          if (!stored) {
+            URL.revokeObjectURL(previewUrl);
+            throw new Error("Upload failed");
+          }
+          setImageItems((prev) => [
+            ...prev,
+            { storedValue: stored, previewUrl, visibility: data.visibility },
+          ]);
+        }
+        toast.success("Photo(s) uploaded successfully!");
+      } catch (err: unknown) {
+        console.error("Upload error:", err);
+        toast.error(err instanceof Error ? err.message : "Failed to upload photo");
+      } finally {
+        setIsUploading(false);
+        setUploadProgress(null);
+      }
+      return;
+    }
+
+    const file = files[0];
     setIsUploading(true);
     setUploadProgress(0);
     setUploadedUrl("");
 
     try {
-      const assetType = newPost.type === "video" ? "post_video" : newPost.type === "document" ? "post_document" : "post_image";
+      const assetType = newPost.type === "video" ? "post_video" : "post_document";
       const data = await uploadFile(
         file,
         assetType,
@@ -76,6 +130,7 @@ export default function PostForm() {
     setNewPost({ title: "", description: "", type: "text", isPrivate: true });
     setUploadedUrl("");
     setUploadedVisibility(null);
+    setImageItems([]);
   };
 
   const handleSubmit = async () => {
@@ -84,16 +139,33 @@ export default function PostForm() {
       return;
     }
 
+    const hasVisibilityMismatch =
+      newPost.type === "image"
+        ? imageItems.some((img) =>
+            newPost.isPrivate
+              ? img.visibility !== "private"
+              : img.visibility === "private",
+          )
+        : Boolean(
+            (newPost.isPrivate && uploadedUrl && uploadedVisibility !== "private") ||
+              (!newPost.isPrivate && uploadedVisibility === "private"),
+          );
+
     // A file uploaded while the post was public lives in the public bucket, so
     // flipping the post to supporters-only afterwards would not protect it.
-    if (newPost.isPrivate && uploadedUrl && uploadedVisibility !== "private") {
-      toast.error("Re-upload the file now that the post is supporters-only.");
+    if (hasVisibilityMismatch) {
+      toast.error(
+        newPost.isPrivate
+          ? "Re-upload the file now that the post is supporters-only."
+          : "Re-upload the file now that the post is public.",
+      );
       return;
     }
-    if (!newPost.isPrivate && uploadedVisibility === "private") {
-      toast.error("Re-upload the file now that the post is public.");
-      return;
-    }
+
+    const serializedMedia =
+      newPost.type === "image"
+        ? serializePostImages(imageItems.map((i) => i.storedValue))
+        : uploadedUrl;
 
     setIsUploading(true);
     try {
@@ -103,7 +175,7 @@ export default function PostForm() {
         title: newPost.title,
         description: newPost.description,
         type: newPost.type,
-        contentUrl: uploadedUrl,
+        contentUrl: serializedMedia,
         isPrivate: newPost.isPrivate,
         createdAt: serverTimestamp(),
         publishedAt: serverTimestamp(),
@@ -175,40 +247,82 @@ export default function PostForm() {
           </div>
 
           {newPost.type !== "text" && (
-            <div
-              onClick={() => fileInputRef.current?.click()}
-              className="border-2 border-dashed border-border rounded-lg p-6 flex flex-col items-center cursor-pointer hover:border-orange-400 transition"
-            >
-              <input
-                type="file"
-                ref={fileInputRef}
-                hidden
-                onChange={handleFileChange}
-                accept={newPost.type === "image" ? "image/*" : newPost.type === "video" ? "video/*" : ".pdf,.doc,.docx"}
-              />
-              {isUploading ? (
-                <div className="flex flex-col items-center gap-1.5">
-                  <Loader className="animate-spin text-orange-500" size={24} />
-                  {uploadProgress !== null && (
-                    <span className="text-xs font-semibold tabular-nums text-orange-600">
-                      Uploading ({uploadProgress}%)
-                    </span>
+            <div className="space-y-3">
+              {!(newPost.type === "image" && imageItems.length >= MAX_POST_IMAGES) && (
+                <div
+                  onClick={() => fileInputRef.current?.click()}
+                  className="border-2 border-dashed border-border rounded-lg p-6 flex flex-col items-center cursor-pointer hover:border-orange-400 transition"
+                >
+                  <input
+                    type="file"
+                    ref={fileInputRef}
+                    hidden
+                    multiple={newPost.type === "image"}
+                    onChange={handleFileChange}
+                    accept={newPost.type === "image" ? "image/*" : newPost.type === "video" ? "video/*" : ".pdf,.doc,.docx"}
+                  />
+                  {isUploading ? (
+                    <div className="flex flex-col items-center gap-1.5">
+                      <Loader className="animate-spin text-orange-500" size={24} />
+                      {uploadProgress !== null && (
+                        <span className="text-xs font-semibold tabular-nums text-orange-600">
+                          Uploading ({uploadProgress}%)
+                        </span>
+                      )}
+                    </div>
+                  ) : newPost.type !== "image" && uploadedUrl ? (
+                    <div className="text-green-600 text-sm font-medium">File ready</div>
+                  ) : (
+                    <>
+                      <UploadCloud size={24} className="text-muted-foreground mb-2" />
+                      <p className="text-sm text-muted-foreground">
+                        {newPost.type === "image"
+                          ? imageItems.length > 0
+                            ? `Add another photo (${imageItems.length}/${MAX_POST_IMAGES})`
+                            : "Click to upload 1 to 3 photos"
+                          : `Click to upload ${newPost.type}`}
+                      </p>
+                      <p className="text-xs text-muted-foreground mt-1">
+                        {newPost.type === "video"
+                          ? "Up to 100MB"
+                          : newPost.type === "document"
+                            ? "Up to 25MB"
+                            : "Up to 20MB each"}
+                      </p>
+                    </>
                   )}
                 </div>
-              ) : uploadedUrl ? (
-                <div className="text-green-600 text-sm font-medium">File ready</div>
-              ) : (
-                <>
-                  <UploadCloud size={24} className="text-muted-foreground mb-2" />
-                  <p className="text-sm text-muted-foreground">Click to upload {newPost.type}</p>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    {newPost.type === "video"
-                      ? "Up to 100MB"
-                      : newPost.type === "document"
-                        ? "Up to 25MB"
-                        : "Up to 20MB"}
-                  </p>
-                </>
+              )}
+
+              {newPost.type === "image" && imageItems.length > 0 && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  {imageItems.map((img, idx) => (
+                    <div
+                      key={`${img.storedValue}-${idx}`}
+                      className="relative aspect-[4/3] overflow-hidden rounded-lg border border-border bg-muted"
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={img.previewUrl}
+                        alt={`Selected upload ${idx + 1}`}
+                        className="size-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (img.previewUrl.startsWith("blob:")) {
+                            URL.revokeObjectURL(img.previewUrl);
+                          }
+                          setImageItems((prev) => prev.filter((_, i) => i !== idx));
+                        }}
+                        aria-label={`Remove photo ${idx + 1}`}
+                        className="absolute top-1.5 right-1.5 flex size-7 items-center justify-center rounded-full bg-black/75 text-white hover:bg-red-600"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
           )}

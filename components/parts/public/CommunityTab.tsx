@@ -18,6 +18,7 @@ import {
 import Link from "next/link";
 import { LinkifyText } from "@/components/ui/LinkifyText";
 import { MediaAsset } from "@/components/parts/public/MediaAsset";
+import { PostImageGallery } from "@/components/parts/public/PostImageGallery";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button, buttonClasses } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -134,12 +135,6 @@ export const CommunityTab = ({
 }: CommunityTabProps) => {
   const [expandedPosts, setExpandedPosts] = useState<Set<string>>(new Set());
   const [showAllPosts, setShowAllPosts] = useState(!compact);
-  const [viewingImage, setViewingImage] = useState<{
-    url: string;
-    postId: string;
-    isPrivate: boolean;
-    title: string;
-  } | null>(null);
   const [viewingDocument, setViewingDocument] = useState<{
     url: string;
     title: string;
@@ -508,26 +503,14 @@ export const CommunityTab = ({
               )}
 
               {item.type === "image" && item.contentUrl && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setViewingImage({
-                      url: item.contentUrl,
-                      postId: item.id,
-                      isPrivate: !!item.isPrivate,
-                      title: item.title || "Post image",
-                    })
-                  }
-                  className="mb-4 block w-full overflow-hidden rounded-control bg-surface-raised text-left outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                >
-                  <MediaAsset
-                    postId={item.id}
-                    isPrivate={!!item.isPrivate}
-                    url={item.contentUrl}
-                    alt={item.title || "Post image"}
-                    className="max-h-72 w-full object-cover transition-opacity hover:opacity-90"
-                  />
-                </button>
+                <PostImageGallery
+                  postId={item.id}
+                  isPrivate={!!item.isPrivate}
+                  contentUrl={item.contentUrl}
+                  title={item.title}
+                  variant="feed"
+                  className="mb-4"
+                />
               )}
 
               {item.type === "video" && item.contentUrl && (
@@ -724,24 +707,6 @@ export const CommunityTab = ({
           </Button>
         </div>
       )}
-
-      <Dialog
-        open={!!viewingImage}
-        onClose={() => setViewingImage(null)}
-        title={viewingImage?.title || "Post image"}
-        size="xl"
-        contentClassName="p-2 sm:p-4"
-      >
-        {viewingImage && (
-          <MediaAsset
-            postId={viewingImage.postId}
-            isPrivate={viewingImage.isPrivate}
-            url={viewingImage.url}
-            alt={viewingImage.title}
-            className="max-h-[75dvh] w-full rounded-control object-contain"
-          />
-        )}
-      </Dialog>
 
       <Dialog
         open={!!viewingDocument}

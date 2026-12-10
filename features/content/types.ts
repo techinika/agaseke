@@ -8,7 +8,7 @@ export interface ContentPost {
   price?: number | null;
   currency?: string;
   coverUrl?: string | null;
-  contentUrl?: string | null;
+  contentUrl?: string | string[] | null;
   createdAt?: unknown;
   views?: number;
   likeCount?: number;

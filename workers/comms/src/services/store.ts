@@ -15,7 +15,7 @@ export const storeOrder: EmailService = {
     return buildCreatorSenderAddress({
       displayName: branding.brandName,
       handle,
-      domain: "comms.agaseke.me",
+      domain: "mail.agaseke.me",
     });
   },
   buildSubject(data) {
@@ -78,7 +78,7 @@ export const storeStatus: EmailService = {
     return buildCreatorSenderAddress({
       displayName: branding.brandName,
       handle,
-      domain: "comms.agaseke.me",
+      domain: "mail.agaseke.me",
     });
   },
   buildSubject(data) {

@@ -9,6 +9,7 @@ import ArticleReaderPage from "@/components/pages/public/ArticleReaderPage";
 import ArticleSchema from "@/components/seo/ArticleSchema";
 import PostSchema from "@/components/seo/PostSchema";
 import { isGatedVisibility } from "@/lib/contentAccess";
+import { primaryPostImageUrl } from "@/lib/postImages";
 import { clampDescription } from "@/lib/seo";
 import {
   getCreatorForPost,
@@ -67,8 +68,7 @@ export async function generateMetadata({
     `View "${title}" by ${displayName} on Agaseke.`,
   );
   const image =
-    (typeof (post as any).coverUrl === "string" && (post as any).coverUrl) ||
-    (typeof (post as any).contentUrl === "string" && (post as any).contentUrl) ||
+    primaryPostImageUrl((post as any).contentUrl, (post as any).coverUrl) ||
     (creator as any)?.profilePicture ||
     `${baseUrl}/agaseke.png`;
   const canonical =
@@ -197,9 +197,9 @@ export default async function Page({
             `View post by ${displayName} on Agaseke.`,
           )}
           image={
-            typeof serializedPost.contentUrl === "string"
-              ? serializedPost.contentUrl
-              : serializedCreator.photoURL || `${baseUrl}/agaseke.png`
+            primaryPostImageUrl(serializedPost.contentUrl, serializedPost.coverUrl) ||
+            serializedCreator.photoURL ||
+            `${baseUrl}/agaseke.png`
           }
           url={canonicalUrl}
           authorName={displayName}

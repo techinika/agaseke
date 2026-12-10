@@ -56,7 +56,13 @@ import {
   type AssetVisibility,
 } from "@/lib/uploadService";
 import { MediaAsset } from "@/components/parts/public/MediaAsset";
+import { PostImageGallery } from "@/components/parts/public/PostImageGallery";
 import { usePostMediaSrc } from "@/lib/usePostMediaSrc";
+import {
+  MAX_POST_IMAGES,
+  normalizePostImages,
+  serializePostImages,
+} from "@/lib/postImages";
 
 import { AudienceSelector } from "@/components/parts/dashboard/AudienceSelector";
 import {
@@ -91,6 +97,7 @@ export default function ContentManager() {
 
   const [filePreview, setFilePreview] = useState<string | null>(null);
   const [uploadedUrl, setUploadedUrl] = useState("");
+  const [uploadedImages, setUploadedImages] = useState<string[]>([]);
   const [uploadedVisibility, setUploadedVisibility] = useState<AssetVisibility | null>(
     null,
   );
@@ -225,9 +232,46 @@ export default function ContentManager() {
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (files.length === 0) return;
 
+    if (newPost.type === "image") {
+      const remaining = MAX_POST_IMAGES - uploadedImages.length;
+      if (remaining <= 0) {
+        toast.error(`You can attach up to ${MAX_POST_IMAGES} photos.`);
+        return;
+      }
+      const queue = files.slice(0, remaining);
+      if (files.length > remaining) {
+        toast.error(`Maximum ${MAX_POST_IMAGES} photos allowed per image post.`);
+      }
+      setIsUploading(true);
+      try {
+        for (const file of queue) {
+          const data = await uploadFile(
+            file,
+            "post_image",
+            creator?.handle || "",
+            undefined,
+            newPost.visibility !== "public" ? "private" : "public",
+          );
+          const stored = storedAssetValue(data);
+          if (!stored) throw new Error("Upload failed");
+          setUploadedImages((prev) => [...prev, stored]);
+          setUploadedVisibility(data.visibility);
+        }
+        toast.success("Photo(s) uploaded!");
+      } catch (err: any) {
+        console.error("Upload error:", err);
+        toast.error(err.message || "Failed to upload photo");
+      } finally {
+        setIsUploading(false);
+      }
+      return;
+    }
+
+    const file = files[0];
     if (file.type.startsWith("image/")) {
       setFilePreview(URL.createObjectURL(file));
     }
@@ -276,14 +320,30 @@ export default function ContentManager() {
       toast.error("Select at least one membership tier.");
       return;
     }
-    if (isGated && uploadedUrl && uploadedVisibility !== "private") {
-      toast.error("Re-upload the file so it is stored privately for gated access.");
+    const hasVisibilityMismatch =
+      newPost.type === "image"
+        ? uploadedImages.some((url) => {
+            const vis = storedAssetVisibility(url);
+            return isGated ? vis !== "private" : vis === "private";
+          })
+        : Boolean(
+            (isGated && uploadedUrl && uploadedVisibility !== "private") ||
+              (!isGated && uploadedVisibility === "private"),
+          );
+
+    if (hasVisibilityMismatch) {
+      toast.error(
+        isGated
+          ? "Re-upload the file so it is stored privately for gated access."
+          : "Re-upload the file now that the post is public.",
+      );
       return;
     }
-    if (!isGated && uploadedVisibility === "private") {
-      toast.error("Re-upload the file now that the post is public.");
-      return;
-    }
+
+    const nextContentUrl =
+      newPost.type === "image"
+        ? serializePostImages(uploadedImages)
+        : uploadedUrl || null;
 
     setIsUploading(true);
     try {
@@ -291,7 +351,7 @@ export default function ContentManager() {
         title: newPost.title,
         description: newPost.description,
         type: newPost.type,
-        contentUrl: uploadedUrl || null,
+        contentUrl: nextContentUrl,
         isPrivate: isGated,
         visibility: newPost.visibility,
         requiredTierIds:
@@ -369,8 +429,10 @@ export default function ContentManager() {
         ? post.requiredTierNames
         : [],
     });
-    setUploadedUrl(post.contentUrl || "");
-    setUploadedVisibility(storedAssetVisibility(post.contentUrl || ""));
+    const imgs = post.type === "image" ? normalizePostImages(post.contentUrl) : [];
+    setUploadedImages(imgs);
+    setUploadedUrl(typeof post.contentUrl === "string" ? post.contentUrl : imgs[0] || "");
+    setUploadedVisibility(storedAssetVisibility(post.contentUrl));
   };
 
   const resetForm = () => {
@@ -384,6 +446,7 @@ export default function ContentManager() {
     });
     setFilePreview(null);
     setUploadedUrl("");
+    setUploadedImages([]);
     setUploadedVisibility(null);
   };
 
@@ -636,15 +699,13 @@ export default function ContentManager() {
 
             <div className="flex-1 overflow-y-auto bg-card rounded-lg border border-border">
               {selectedPost.type === "image" && selectedPost.contentUrl && (
-                <div className="aspect-video bg-muted">
-                  <MediaAsset
-                    postId={selectedPost.id}
-                    isPrivate={!!selectedPost.isPrivate}
-                    url={selectedPost.contentUrl}
-                    alt={selectedPost.title}
-                    className="w-full h-full object-contain"
-                  />
-                </div>
+                <PostImageGallery
+                  postId={selectedPost.id}
+                  isPrivate={!!selectedPost.isPrivate}
+                  contentUrl={selectedPost.contentUrl}
+                  title={selectedPost.title}
+                  variant="detail"
+                />
               )}
               {selectedPost.type === "video" && selectedPost.contentUrl && (
                 <div>
@@ -889,6 +950,61 @@ export default function ContentManager() {
                 onChange={(e) => setNewPost({ ...newPost, description: e.target.value })}
                 className="w-full h-32 px-4 py-3 text-sm border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 resize-none"
               />
+
+              {newPost.type === "image" && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Photos ({uploadedImages.length}/{MAX_POST_IMAGES})
+                    </label>
+                    {uploadedImages.length < MAX_POST_IMAGES && (
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="text-xs font-semibold text-orange-600 hover:underline"
+                      >
+                        + Add photo
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    hidden
+                    multiple
+                    accept="image/*"
+                    onChange={handleFileChange}
+                  />
+                  {uploadedImages.length > 0 && (
+                    <div className="grid grid-cols-3 gap-2">
+                      {uploadedImages.map((imgUrl, idx) => (
+                        <div
+                          key={`${imgUrl}-${idx}`}
+                          className="relative aspect-[4/3] overflow-hidden rounded-lg border border-border bg-muted"
+                        >
+                          <MediaAsset
+                            postId={editingPost.id}
+                            isPrivate={!!editingPost.isPrivate}
+                            url={imgUrl}
+                            alt={`Photo ${idx + 1}`}
+                            className="size-full object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setUploadedImages((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            aria-label={`Remove photo ${idx + 1}`}
+                            className="absolute top-1 right-1 flex size-6 items-center justify-center rounded-full bg-black/75 text-white hover:bg-red-600"
+                          >
+                            <X size={12} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div>
                 <label className="mb-2 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">

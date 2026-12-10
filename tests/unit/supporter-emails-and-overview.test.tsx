@@ -139,7 +139,7 @@ describe("white-label creator emails & full-article newsletters", () => {
       buildCreatorSenderAddress: (params: {
         displayName?: string | null;
         handle?: unknown;
-        domain: "comms.agaseke.me";
+        domain: "mail.agaseke.me";
         fallbackFrom?: string;
       }) => string | undefined;
       normalizeCreatorHandleForEmail: (raw: unknown) => string | null;
@@ -151,15 +151,15 @@ describe("white-label creator emails & full-article newsletters", () => {
     const sender = buildCreatorSenderAddress({
       displayName: 'Aline\r\nBcc: evil@attacker.com "Studio" <x>',
       handle: "@aline_art",
-      domain: "comms.agaseke.me",
+      domain: "mail.agaseke.me",
     });
-    expect(sender).toBe("Aline Bcc: evil@attacker.com Studio x <aline_art@comms.agaseke.me>");
+    expect(sender).toBe("Aline Bcc: evil@attacker.com Studio x <aline_art@mail.agaseke.me>");
     expect(sender).not.toMatch(/[\r\n]/);
 
     const blockedDomain = buildCreatorSenderAddress({
       displayName: "Aline",
       handle: "aline",
-      domain: "mail.agaseke.me" as "comms.agaseke.me",
+      domain: "comms.agaseke.me" as "mail.agaseke.me",
       fallbackFrom: "Agaseke <hello@agaseke.me>",
     });
     expect(blockedDomain).toBe("Agaseke <hello@agaseke.me>");
@@ -227,7 +227,7 @@ describe("white-label creator emails & full-article newsletters", () => {
       { creatorHandle: "aline", emailBrandName: "Aline Studio" },
       {},
     );
-    expect(sender).toBe("Aline Studio <aline@comms.agaseke.me>");
+    expect(sender).toBe("Aline Studio <aline@mail.agaseke.me>");
 
     const tpl = await contentNew.buildTemplateData(
       {
@@ -272,7 +272,7 @@ describe("white-label creator emails & full-article newsletters", () => {
     expect(plainText).toContain("Sent via Agaseke");
   });
 
-  it("sends custom supporter thank-you emails, gatherings, and creator broadcasts via @comms.agaseke.me with recipient disclosure", async () => {
+  it("sends custom supporter thank-you emails, gatherings, and creator broadcasts via @mail.agaseke.me with recipient disclosure", async () => {
     const supportPath = new URL(
       "../../workers/comms/src/services/support.ts",
       import.meta.url,
@@ -307,7 +307,7 @@ describe("white-label creator emails & full-article newsletters", () => {
       { creatorHandle: "aline", emailBrandName: "Aline Creative" },
       {},
     );
-    expect(thankYouSender).toBe("Aline Creative <aline@comms.agaseke.me>");
+    expect(thankYouSender).toBe("Aline Creative <aline@mail.agaseke.me>");
 
     const thankYouRecipients = await supportThankYou.resolveRecipients(
       { supporterEmail: "fan@example.com", supporterName: "Jean Bosco" },
@@ -339,7 +339,7 @@ describe("white-label creator emails & full-article newsletters", () => {
       { creatorHandle: "aline", emailBrandName: "Aline Creative" },
       {},
     );
-    expect(creatorBroadcastSender).toBe("Aline Creative <aline@comms.agaseke.me>");
+    expect(creatorBroadcastSender).toBe("Aline Creative <aline@mail.agaseke.me>");
 
     const creatorBroadcastTpl = await broadcast.buildTemplateData(
       {

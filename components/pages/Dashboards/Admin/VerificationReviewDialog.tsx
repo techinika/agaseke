@@ -68,6 +68,9 @@ export function VerificationReviewDialog({
   onReviewed,
 }: VerificationReviewDialogProps) {
   const [docState, setDocState] = useState<ResolvedDocumentState>(INITIAL_DOC_STATE);
+  const [fallbackBlobUrl, setFallbackBlobUrl] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [retryingAuthFetch, setRetryingAuthFetch] = useState(false);
   const [rejectionReason, setRejectionReason] = useState("");
   const [revocationReason, setRevocationReason] = useState("");
   const [processingAction, setProcessingAction] = useState<
@@ -75,8 +78,64 @@ export function VerificationReviewDialog({
   >(null);
   const [imageFailed, setImageFailed] = useState(false);
 
+  useEffect(() => {
+    return () => {
+      if (fallbackBlobUrl && fallbackBlobUrl.startsWith("blob:")) {
+        URL.revokeObjectURL(fallbackBlobUrl);
+      }
+    };
+  }, [fallbackBlobUrl]);
+
+  const tryAuthenticatedDocumentFetch = useCallback(
+    async (url: string): Promise<boolean> => {
+      setRetryingAuthFetch(true);
+      setPreviewError(null);
+      try {
+        const token = await auth.currentUser?.getIdToken();
+        const headers: Record<string, string> = {};
+        if (token) {
+          headers.Authorization = `Bearer ${token}`;
+        }
+        const res = await fetch(url, { headers, cache: "no-store" });
+        if (!res.ok) {
+          const errBody = (await res.json().catch(() => null)) as {
+            error?: string;
+          } | null;
+          const serverReason = errBody?.error
+            ? `HTTP ${res.status}: ${errBody.error}`
+            : `HTTP ${res.status}`;
+          if (res.status === 403) {
+            setPreviewError(
+              `Storage worker rejected the preview (${serverReason}). Verify MEDIA_SIGNING_SECRET matches between the web app and agaseke-upload worker (or redeploy agaseke-upload).`,
+            );
+          } else {
+            setPreviewError(`Unable to load document from storage (${serverReason}).`);
+          }
+          return false;
+        }
+        const blob = await res.blob();
+        const nextBlobUrl = URL.createObjectURL(blob);
+        setFallbackBlobUrl(nextBlobUrl);
+        setImageFailed(false);
+        return true;
+      } catch (err) {
+        setPreviewError(
+          err instanceof Error
+            ? `Failed to fetch document: ${err.message}`
+            : "Failed to fetch document from upload storage.",
+        );
+        return false;
+      } finally {
+        setRetryingAuthFetch(false);
+      }
+    },
+    [],
+  );
+
   const loadDocument = useCallback(async (target: NormalizedVerificationRequest) => {
     setDocState({ ...INITIAL_DOC_STATE, loading: true });
+    setFallbackBlobUrl(null);
+    setPreviewError(null);
     setImageFailed(false);
 
     try {
@@ -136,6 +195,8 @@ export function VerificationReviewDialog({
     if (!request) {
       queueMicrotask(() => {
         setDocState(INITIAL_DOC_STATE);
+        setFallbackBlobUrl(null);
+        setPreviewError(null);
         setRejectionReason("");
         setRevocationReason("");
         setImageFailed(false);
@@ -406,9 +467,9 @@ export function VerificationReviewDialog({
                 Identity Document
                 {docState.fileName ? ` · ${docState.fileName}` : ""}
               </h3>
-              {docState.url && (
+              {(fallbackBlobUrl || docState.url) && (
                 <a
-                  href={docState.url}
+                  href={fallbackBlobUrl || docState.url || "#"}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 text-caption font-semibold text-brand-strong hover:underline"
@@ -419,10 +480,12 @@ export function VerificationReviewDialog({
               )}
             </div>
 
-            {docState.loading ? (
+            {docState.loading || retryingAuthFetch ? (
               <div className="flex items-center justify-center gap-2 rounded-control border border-line bg-surface-raised py-12 text-label text-muted-fg">
                 <Loader className="size-4 animate-spin" />
-                Loading submitted identity document…
+                {retryingAuthFetch
+                  ? "Authenticating document preview…"
+                  : "Loading submitted identity document…"}
               </div>
             ) : docState.error ? (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-control border border-warning bg-surface-raised p-4 text-label">
@@ -442,7 +505,7 @@ export function VerificationReviewDialog({
               </p>
             ) : docState.kind === "pdf" ? (
               <iframe
-                src={docState.url}
+                src={fallbackBlobUrl || docState.url}
                 title="Submitted identity document PDF"
                 className="h-72 w-full rounded-control border border-line bg-surface-raised"
               />
@@ -450,26 +513,44 @@ export function VerificationReviewDialog({
               <div className="overflow-hidden rounded-control border border-line bg-surface-raised">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src={docState.url}
+                  src={fallbackBlobUrl || docState.url}
                   alt={`Identity document for ${request.creatorName}`}
-                  onError={() => setImageFailed(true)}
+                  onError={() => {
+                    if (!fallbackBlobUrl && docState.url) {
+                      setImageFailed(true);
+                      void tryAuthenticatedDocumentFetch(docState.url);
+                    } else {
+                      setImageFailed(true);
+                    }
+                  }}
                   className="max-h-80 w-full object-contain"
                 />
               </div>
             ) : (
-              <div className="flex items-center justify-between gap-3 rounded-control border border-line bg-surface-raised p-4">
+              <div className="flex flex-col gap-3 rounded-control border border-line bg-surface-raised p-4 sm:flex-row sm:items-center sm:justify-between">
                 <span className="text-label text-muted-fg">
-                  Preview unavailable in browser. Use the link to inspect the uploaded file.
+                  {previewError ||
+                    "Preview unavailable in browser. Use the link to inspect the uploaded file."}
                 </span>
-                <a
-                  href={docState.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-control border border-line bg-surface px-3 py-1.5 text-caption font-semibold text-fg hover:bg-surface-raised"
-                >
-                  Open File
-                  <ExternalLink className="size-3.5" />
-                </a>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void loadDocument(request)}
+                    leadingIcon={<RefreshCw className="size-3.5" />}
+                  >
+                    Retry
+                  </Button>
+                  <a
+                    href={docState.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-control border border-line bg-surface px-3 py-1.5 text-caption font-semibold text-fg hover:bg-surface-raised"
+                  >
+                    Open File
+                    <ExternalLink className="size-3.5" />
+                  </a>
+                </div>
               </div>
             )}
           </div>

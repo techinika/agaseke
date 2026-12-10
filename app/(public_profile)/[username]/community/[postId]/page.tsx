@@ -9,6 +9,7 @@ import ArticleReaderPage from "@/components/pages/public/ArticleReaderPage";
 import ArticleSchema from "@/components/seo/ArticleSchema";
 import PostSchema from "@/components/seo/PostSchema";
 import { isGatedVisibility } from "@/lib/contentAccess";
+import { primaryPostImageUrl } from "@/lib/postImages";
 import { clampDescription, creatorOwnsDocument } from "@/lib/seo";
 import {
   getCreatorByHandle,
@@ -73,8 +74,7 @@ export async function generateMetadata({
       ? `/articles/${(post as any).slug}`
       : `/${username}/community/${postId}`;
   const image =
-    (typeof (post as any).coverUrl === "string" && (post as any).coverUrl) ||
-    (typeof (post as any).contentUrl === "string" && (post as any).contentUrl) ||
+    primaryPostImageUrl((post as any).contentUrl, (post as any).coverUrl) ||
     (creator as any).profilePicture ||
     `${baseUrl}/agaseke.png`;
   const publishedTime =
@@ -186,9 +186,9 @@ export default async function CreatorPostPage({
             `View "${title}" by ${displayName} on Agaseke.`,
           )}
           image={
-            typeof serializedPost.contentUrl === "string"
-              ? serializedPost.contentUrl
-              : serializedCreator.photoURL || `${baseUrl}/agaseke.png`
+            primaryPostImageUrl(serializedPost.contentUrl, serializedPost.coverUrl) ||
+            serializedCreator.photoURL ||
+            `${baseUrl}/agaseke.png`
           }
           url={canonical}
           authorName={displayName}

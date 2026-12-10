@@ -35,7 +35,6 @@ import { useAuth } from "@/auth/AuthContext";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button, buttonClasses } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
-import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { LoadingState } from "@/components/ui/LoadingState";
@@ -43,6 +42,7 @@ import { SearchInput } from "@/components/ui/SearchInput";
 import { Tabs, type TabItem } from "@/components/ui/Tabs";
 import { LinkifyText } from "@/components/ui/LinkifyText";
 import { MediaAsset } from "@/components/parts/public/MediaAsset";
+import { PostImageGallery } from "@/components/parts/public/PostImageGallery";
 import {
   formatVisibilityLabel,
   isGatedVisibility,
@@ -122,12 +122,6 @@ export default function SupporterSpace() {
   const [loadingMoreDiscover, setLoadingMoreDiscover] = useState(false);
   const [purchases, setPurchases] = useState<any[]>([]);
   const [supportItem, setSupportItem] = useState<any>(null);
-  const [viewingImage, setViewingImage] = useState<{
-    url: string;
-    postId: string;
-    isPrivate: boolean;
-    title: string;
-  } | null>(null);
 
   const loadDiscoverPosts = useCallback(async (offset: number, append: boolean) => {
     try {
@@ -600,35 +594,32 @@ export default function SupporterSpace() {
                             </div>
                           </div>
 
-                          {(isArticle || item.type === "image") &&
-                            (item.coverUrl || item.contentUrl) && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  item.type === "image"
-                                    ? setViewingImage({
-                                        url: item.contentUrl,
-                                        postId: item.id,
-                                        isPrivate: gated,
-                                        title: item.title || "Post image",
-                                      })
-                                    : router.push(postHref)
-                                }
-                                className="mb-4 block w-full overflow-hidden rounded-control bg-surface-raised text-left"
-                              >
-                                <MediaAsset
-                                  postId={item.id}
-                                  isPrivate={gated}
-                                  url={item.coverUrl || item.contentUrl}
-                                  alt={item.title || "Post media"}
-                                  className={
-                                    isArticle
-                                      ? "aspect-[16/9] w-full object-cover"
-                                      : "max-h-72 w-full object-cover"
-                                  }
-                                />
-                              </button>
-                            )}
+                          {isArticle && (item.coverUrl || item.contentUrl) && (
+                            <button
+                              type="button"
+                              onClick={() => router.push(postHref)}
+                              className="mb-4 block w-full overflow-hidden rounded-control bg-surface-raised text-left"
+                            >
+                              <MediaAsset
+                                postId={item.id}
+                                isPrivate={gated}
+                                url={item.coverUrl || item.contentUrl}
+                                alt={item.title || "Article cover"}
+                                className="aspect-[16/9] w-full object-cover"
+                              />
+                            </button>
+                          )}
+
+                          {item.type === "image" && item.contentUrl && (
+                            <PostImageGallery
+                              postId={item.id}
+                              isPrivate={gated}
+                              contentUrl={item.contentUrl}
+                              title={item.title}
+                              variant="feed"
+                              className="mb-4"
+                            />
+                          )}
 
                           {item.type === "video" && item.contentUrl && (
                             <div className="mb-4">
@@ -884,24 +875,6 @@ export default function SupporterSpace() {
           </aside>
         </div>
       </div>
-
-      <Dialog
-        open={!!viewingImage}
-        onClose={() => setViewingImage(null)}
-        title={viewingImage?.title || "Post image"}
-        size="xl"
-        contentClassName="p-2 sm:p-4"
-      >
-        {viewingImage && (
-          <MediaAsset
-            postId={viewingImage.postId}
-            isPrivate={viewingImage.isPrivate}
-            url={viewingImage.url}
-            alt={viewingImage.title}
-            className="max-h-[75dvh] w-full rounded-control object-contain"
-          />
-        )}
-      </Dialog>
 
       {supportItem && (
         <Suspense fallback={null}>

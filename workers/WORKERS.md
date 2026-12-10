@@ -43,13 +43,13 @@ Every Firestore read/write (GET/POST/PATCH/DELETE — Firestore REST; no PUT) pe
 | `FIREBASE_PROJECT_ID`   | string | no     | Firebase project ID                                       |
 | `FIREBASE_CLIENT_EMAIL` | string | no     | Firebase service account email                            |
 | `FIREBASE_PRIVATE_KEY`  | string | yes    | Firebase service account private key                      |
-| `FROM_EMAIL`            | string | no     | Sender email address (e.g.`no-reply@comms.agaseke.me`)  |
+| `FROM_EMAIL`            | string | no     | Sender email address (e.g.`no-reply@mail.agaseke.me`)  |
 | `FROM_NAME`             | string | no     | Sender display name (e.g.`Agaseke`)                     |
 | `APP_URL`               | string | no     | Base app URL for email links (e.g.`https://agaseke.me`) |
 | `ASSETS_URL`            | string | no     | Base URL for email asset URLs                             |
 | `AWS_ACCESS_KEY_ID`     | string | yes    | AWS access key with `ses:SendEmail` permission           |
 | `AWS_SECRET_ACCESS_KEY` | string | yes    | AWS secret access key                                     |
-| `AWS_REGION`            | string | no     | AWS region for SES (default `us-east-1`)                 |
+| `AWS_REGION`            | string | no     | AWS region for SES (default `eu-north-1`)                 |
 | `INTERNAL_AUTH_SECRET`  | string | yes    | Shared secret for inter-worker auth (`X-Internal-Auth` header) |
 
 **Webhook:** `POST /webhook` — Amazon SES/SNS event receiver (deliveries, bounces, complaints, subscriptions). Events persisted to Firestore `emailEvents` collection.
@@ -58,7 +58,7 @@ Every Firestore read/write (GET/POST/PATCH/DELETE — Firestore REST; no PUT) pe
 
 **Queue:** `agaseke-email-queue` — bulk sends (`broadcast`, `message_digest`, `content_new`) are enqueued and delivered by the worker's queue consumer instead of holding the HTTP request open. Non-bulk purposes still send inline. Queue must be created in the dashboard before deploy.
 
-**SES troubleshooting:** The worker logs `status` + response `body` on every failed SES send. The common failure is HTTP `403` `AccessDenied` — the IAM user behind `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` must be granted `ses:SendEmail` (and `ses:SendRawEmail`) on the verified identity (e.g. `arn:aws:ses:us-east-1:<acct>:identity/comms.agaseke.me`). See `workers/comms/README.md` for the exact inline policy.
+**SES troubleshooting:** The worker logs `status` + response `body` on every failed SES send. The common failure is HTTP `403` `AccessDenied` — the IAM user behind `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` must be granted `ses:SendEmail` (and `ses:SendRawEmail`) on the verified identity (e.g. `arn:aws:ses:eu-north-1:<acct>:identity/mail.agaseke.me`). See `workers/comms/README.md` for the exact inline policy.
 
 **Recipient diagnostics:** For `content_new`, recipient resolution is instrumented — `fetchSupporters` logs `[comms] fetchSupporters query` (creator + result count) and `[comms] fetchSupporters resolved` (email/UID counts), and the endpoint logs the full request context when zero recipients would throw `No recipients resolved` (traceable via `wrangler tail`). The app surfaces that error to the creator with a toast.
 

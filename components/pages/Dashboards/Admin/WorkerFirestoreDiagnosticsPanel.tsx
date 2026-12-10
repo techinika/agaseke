@@ -16,10 +16,11 @@ import {
 import { auth } from "@/db/firebase";
 import { Button } from "@/components/ui/Button";
 import { Badge, type BadgeTone } from "@/components/ui/Badge";
-import type {
-  WorkerDiagnosticsReport,
-  WorkerFirestoreStatus,
-  WorkerHealthResult,
+import {
+  probeWorkerHealth,
+  type WorkerDiagnosticsReport,
+  type WorkerFirestoreStatus,
+  type WorkerHealthResult,
 } from "@/lib/admin/workerDiagnostics";
 import { cn } from "@/lib/cn";
 
@@ -94,6 +95,58 @@ export function WorkerFirestoreDiagnosticsPanel({
 
       if (!res.ok || !payload || !Array.isArray(payload.workers)) {
         setRequestError(payload?.error || `Diagnostics failed (HTTP ${res.status})`);
+        return;
+      }
+
+      const wafBlocked = payload.workers.filter(
+        (w) => w.httpStatus === 403 && (w.stage === "waf" || w.stage === "auth"),
+      );
+
+      if (wafBlocked.length > 0) {
+        const directResults = await Promise.all(
+          wafBlocked.map(async (worker) => {
+            const direct = await probeWorkerHealth(
+              {
+                id: worker.id,
+                name: worker.name,
+                service: worker.service,
+                url: worker.url,
+                role: worker.role,
+              },
+              { authorizationHeader: `Bearer ${token}` },
+            );
+            return [worker.id, direct] as const;
+          }),
+        );
+
+        const directById = new Map(directResults);
+        const mergedWorkers = payload.workers.map((worker) => {
+          const direct = directById.get(worker.id);
+          if (!direct) return worker;
+          // If the direct browser call failed with a generic CORS/network error, preserve the more informative WAF server diagnostic.
+          if (direct.firestoreStatus === "unreachable" && direct.stage === "network") {
+            return worker;
+          }
+          return direct;
+        });
+
+        const connected = mergedWorkers.filter((w) => w.firestoreStatus === "connected").length;
+        const failing = mergedWorkers.filter((w) => w.firestoreStatus === "failing").length;
+        const unreachable = mergedWorkers.filter((w) => w.firestoreStatus === "unreachable").length;
+        const unverified = mergedWorkers.filter((w) => w.firestoreStatus === "unverified").length;
+
+        setReport({
+          ...payload,
+          workers: mergedWorkers,
+          summary: {
+            total: mergedWorkers.length,
+            connected,
+            failing,
+            unreachable,
+            unverified,
+            allConnected: failing === 0 && unreachable === 0 && unverified === 0,
+          },
+        });
         return;
       }
 

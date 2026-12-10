@@ -10,6 +10,7 @@ import { MediaPlayer } from "@/components/ui/MediaPlayer";
 import { Money } from "@/components/ui/Money";
 import { formatMoney } from "@/lib/format/money";
 import { t } from "@/lib/i18n";
+import { normalizePostImages, primaryPostImageUrl } from "@/lib/postImages";
 import type { PostCardProps } from "../types";
 
 function postDate(createdAt?: unknown): string {
@@ -34,11 +35,14 @@ function postDate(createdAt?: unknown): string {
 }
 
 export function PostCard({ post, onOpen, onLike, onShare }: PostCardProps) {
+  const imageList = post.type === "image" ? normalizePostImages(post.contentUrl) : [];
+  const primaryImage = primaryPostImageUrl(post.contentUrl, post.coverUrl);
+  const videoSrc = typeof post.contentUrl === "string" ? post.contentUrl : undefined;
   const hasMedia =
     post.type === "image" ||
     post.type === "video" ||
     post.type === "article" ||
-    (post.type === "document" && post.contentUrl);
+    (post.type === "document" && Boolean(post.contentUrl));
 
   return (
     <Card className="p-4">
@@ -47,9 +51,9 @@ export function PostCard({ post, onOpen, onLike, onShare }: PostCardProps) {
           className="relative aspect-[16/9] overflow-hidden rounded-card bg-surface-raised mb-3 cursor-pointer"
           onClick={() => onOpen?.(post.id)}
         >
-          {post.type === "video" && post.contentUrl ? (
+          {post.type === "video" && videoSrc ? (
             <MediaPlayer
-              src={post.contentUrl}
+              src={videoSrc}
               kind="video"
               poster={post.coverUrl ?? undefined}
               title={post.title ?? undefined}
@@ -60,7 +64,7 @@ export function PostCard({ post, onOpen, onLike, onShare }: PostCardProps) {
             />
           ) : (
             <MediaImage
-              src={post.coverUrl ?? post.contentUrl ?? undefined}
+              src={primaryImage ?? undefined}
               alt={post.title ?? t("content.postMediaAlt")}
               aspectRatio="16 / 9"
               sizes="(max-width: 768px) 100vw, 640px"
@@ -68,7 +72,11 @@ export function PostCard({ post, onOpen, onLike, onShare }: PostCardProps) {
             />
           )}
           <Badge tone="brand" className="absolute top-3 left-3 z-10">
-            {post.type === "video" ? t("media.video") : t("media.image")}
+            {post.type === "video"
+              ? t("media.video")
+              : imageList.length > 1
+                ? `${imageList.length} photos`
+                : t("media.image")}
           </Badge>
           {post.price != null && (
             <span className="absolute bottom-3 right-3 z-10 flex items-center gap-1 rounded bg-black/60 px-2 py-1 text-caption font-semibold text-white">

@@ -282,4 +282,97 @@ describe("WorkerFirestoreDiagnosticsPanel", () => {
     expect(screen.getAllByText("OAuth 400: Invalid JWT Signature").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Timed out after 8000ms").length).toBeGreaterThan(0);
   });
+
+  it("classifies Cloudflare HTML 403 responses as WAF blocks instead of worker auth rejection", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response("<!DOCTYPE html><html><title>Attention Required! | Cloudflare</title></html>", {
+        status: 403,
+        headers: {
+          "content-type": "text/html; charset=UTF-8",
+          "cf-mitigated": "challenge",
+        },
+      }),
+    ) as unknown as typeof fetch;
+
+    const report = await runWorkerDiagnostics({
+      internalAuthSecret: "int-sec",
+      authorizationHeader: "Bearer admin-tok",
+      fetchImpl: fetchMock,
+    });
+
+    expect(report.summary.unreachable).toBe(8);
+    expect(report.workers[0].stage).toBe("waf");
+    expect(report.workers[0].error).toContain("Cloudflare WAF");
+  });
+
+  it("falls back to authenticated browser probes when server diagnostics hit Cloudflare HTTP 403", async () => {
+    const serverReport: WorkerDiagnosticsReport = {
+      checkedAt: "2026-12-10T10:00:00.000Z",
+      summary: {
+        total: 1,
+        connected: 0,
+        failing: 0,
+        unreachable: 1,
+        unverified: 0,
+        allConnected: false,
+      },
+      workers: [
+        {
+          id: "payments",
+          name: "Payments",
+          service: "agaseke-payments",
+          url: "https://payments.api.agaseke.me",
+          role: "Checkouts, webhooks, retries & FX rates",
+          workerReachable: false,
+          firestoreStatus: "unreachable",
+          httpStatus: 403,
+          firestoreHttpStatus: null,
+          stage: "waf",
+          latencyMs: 35,
+          error: "Blocked by Cloudflare WAF / Bot Fight Mode before reaching worker (HTTP 403).",
+          checkedAt: "2026-12-10T10:00:00.000Z",
+        },
+      ],
+      recentDbFailures: [],
+    };
+
+    vi.doMock("@/db/firebase", () => ({
+      auth: {
+        currentUser: {
+          getIdToken: vi.fn(async () => "admin-id-token"),
+        },
+      },
+    }));
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/admin/workers/health") {
+          return new Response(JSON.stringify(serverReport), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            status: "ok",
+            firestore: { ok: true, latencyMs: 18, httpStatus: 200 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+
+    const { WorkerFirestoreDiagnosticsPanel } = await import(
+      "@/components/pages/Dashboards/Admin/WorkerFirestoreDiagnosticsPanel"
+    );
+    render(<WorkerFirestoreDiagnosticsPanel />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("All 1 workers are communicating normally with Firestore."),
+      ).toBeInTheDocument();
+    });
+  });
 });

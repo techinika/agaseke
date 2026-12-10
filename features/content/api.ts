@@ -20,7 +20,7 @@ export interface PublishContentInput {
   title: string;
   description: string;
   type: string;
-  contentUrl?: string | null;
+  contentUrl?: string | string[] | null;
   isPrivate: boolean;
   visibility?: PostVisibility;
   requiredTierIds?: string[];

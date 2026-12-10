@@ -99,10 +99,16 @@ export async function POST(request: NextRequest) {
     const kind = inferDocumentKind(rawValue, mimeType, fileName);
 
     if (isBareMediaKey(rawValue)) {
+      const encodedPath = rawValue
+        .split("/")
+        .map((segment) => encodeURIComponent(segment))
+        .join("/");
+      const baseUploadUrl = UPLOAD_WORKER_URL.replace(/\/$/, "");
+
       try {
         const exp = Math.floor(Date.now() / 1000) + mediaTtlSeconds();
         const sig = signMediaKey(rawValue, exp);
-        const signedUrl = `${UPLOAD_WORKER_URL.replace(/\/$/, "")}/private/${encodeURIComponent(rawValue)}?exp=${exp}&sig=${sig}`;
+        const signedUrl = `${baseUploadUrl}/private/${encodedPath}?exp=${exp}&sig=${sig}`;
         return NextResponse.json(
           {
             ok: true,
@@ -118,10 +124,20 @@ export async function POST(request: NextRequest) {
           { headers: { "Cache-Control": "no-store" } },
         );
       } catch (err) {
-        console.error("KYC private document signing failed:", err);
+        console.warn("KYC private document signing unavailable, returning admin-authenticated asset URL:", err);
         return NextResponse.json(
-          { error: "Private document signing is not configured" },
-          { status: 503 },
+          {
+            ok: true,
+            requestId: resolvedRequestId,
+            hasDocument: true,
+            url: `${baseUploadUrl}/private/${encodedPath}`,
+            kind,
+            fileName,
+            mimeType,
+            visibility: "private",
+            expiresAt: null,
+          },
+          { headers: { "Cache-Control": "no-store" } },
         );
       }
     }

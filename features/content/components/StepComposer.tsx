@@ -9,6 +9,7 @@ import {
   FileText,
   Video,
   UploadCloud,
+  X,
 } from "lucide-react";
 import { useAuth } from "@/auth/AuthContext";
 import { publishCreatorContent } from "../api";
@@ -20,6 +21,7 @@ import {
   formatVisibilityLabel,
   type PostVisibility,
 } from "@/lib/contentAccess";
+import { MAX_POST_IMAGES, serializePostImages } from "@/lib/postImages";
 import { AudienceSelector } from "@/components/parts/dashboard/AudienceSelector";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -55,10 +57,16 @@ const TYPE_OPTIONS: {
   icon: typeof TypeIcon;
 }[] = [
   { id: "text", label: "Text", hint: "A written update or note", icon: TypeIcon },
-  { id: "image", label: "Image", hint: "Photo post with caption", icon: ImageIcon },
+  { id: "image", label: "Image", hint: "Up to 3 photos with caption", icon: ImageIcon },
   { id: "video", label: "Video", hint: "Video post with caption", icon: Video },
   { id: "document", label: "Document", hint: "File or PDF", icon: FileText },
 ];
+
+interface UploadedImageItem {
+  storedValue: string;
+  previewUrl: string;
+  visibility: AssetVisibility;
+}
 
 function readDraft(): ComposerDraft {
   const fallback: ComposerDraft = {
@@ -119,8 +127,10 @@ export function StepComposer() {
   const [uploadedVisibility, setUploadedVisibility] = useState<AssetVisibility | null>(
     null,
   );
+  const [imageItems, setImageItems] = useState<UploadedImageItem[]>([]);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [uploadingLabel, setUploadingLabel] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [visibility, setVisibility] = useState<PostVisibility>("public");
   const [requiredTierIds, setRequiredTierIds] = useState<string[]>([]);
@@ -182,7 +192,9 @@ export function StepComposer() {
     setFilePreview(null);
     setUploadedUrl("");
     setUploadedVisibility(null);
+    setImageItems([]);
     setUploadProgress(null);
+    setUploadingLabel(null);
     setUploadError(null);
     setVisibility("public");
     setRequiredTierIds([]);
@@ -192,6 +204,19 @@ export function StepComposer() {
   };
 
   const isGated = visibility !== "public";
+  const hasMediaReady =
+    type === "image" ? imageItems.length > 0 : Boolean(uploadedUrl);
+  const hasVisibilityMismatch =
+    type === "image"
+      ? imageItems.some((img) =>
+          isGated ? img.visibility !== "private" : img.visibility === "private",
+        )
+      : Boolean(
+          uploadedUrl &&
+            (isGated
+              ? uploadedVisibility !== "private"
+              : uploadedVisibility === "private"),
+        );
 
   const handlePublish = async () => {
     if (!creator?.uid || !creator?.handle) {
@@ -202,22 +227,31 @@ export function StepComposer() {
       toast.error("Please add a title before publishing.");
       return;
     }
-    if (type !== "text" && !uploadedUrl) {
-      toast.error("Please add a media file before publishing.");
+    if (type !== "text" && !hasMediaReady) {
+      toast.error(
+        type === "image"
+          ? "Please add at least one photo before publishing."
+          : "Please add a media file before publishing.",
+      );
       return;
     }
     if (visibility === "tier" && requiredTierIds.length === 0) {
       toast.error("Select at least one membership tier or change audience.");
       return;
     }
-    if (isGated && uploadedUrl && uploadedVisibility !== "private") {
-      toast.error("Re-upload the file so it is stored privately for gated access.");
+    if (hasVisibilityMismatch) {
+      toast.error(
+        isGated
+          ? "Re-upload the file so it is stored privately for gated access."
+          : "Re-upload the file now that the post is public.",
+      );
       return;
     }
-    if (!isGated && uploadedVisibility === "private") {
-      toast.error("Re-upload the file now that the post is public.");
-      return;
-    }
+
+    const serializedMedia =
+      type === "image"
+        ? serializePostImages(imageItems.map((img) => img.storedValue))
+        : uploadedUrl || null;
 
     setIsPublishing(true);
     try {
@@ -227,7 +261,7 @@ export function StepComposer() {
         title: title.trim(),
         description: content,
         type,
-        contentUrl: uploadedUrl || null,
+        contentUrl: serializedMedia,
         isPrivate: isGated,
         visibility,
         requiredTierIds,
@@ -291,7 +325,7 @@ export function StepComposer() {
       : step === 1
         ? type === "text"
           ? Boolean(title.trim() && content.trim())
-          : Boolean(title.trim() && uploadedUrl)
+          : Boolean(title.trim() && hasMediaReady)
         : step === 2
           ? visibility !== "tier" || requiredTierIds.length > 0
           : true;
@@ -302,7 +336,9 @@ export function StepComposer() {
         toast.error(
           type === "text"
             ? "Please add a title and content."
-            : "Please add a title and upload a media file.",
+            : type === "image"
+              ? "Please add a title and upload at least one photo."
+              : "Please add a title and upload a media file.",
         );
       } else if (step === 2) {
         toast.error("Select at least one membership tier.");
@@ -387,6 +423,13 @@ export function StepComposer() {
                     type="button"
                     aria-pressed={active}
                     onClick={() => {
+                      if (option.id !== type) {
+                        setFilePreview(null);
+                        setUploadedUrl("");
+                        setUploadedVisibility(null);
+                        setImageItems([]);
+                        setUploadError(null);
+                      }
                       setType(option.id);
                       saveDraft({ type: option.id });
                       setStep(1);
@@ -448,110 +491,214 @@ export function StepComposer() {
 
             {type !== "text" && (
               <div className="space-y-3">
-                <span className="block text-label font-semibold text-fg">
-                  Upload {type}
-                </span>
-                <div
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex min-h-40 cursor-pointer flex-col items-center justify-center rounded-control border-2 border-dashed border-line-strong bg-surface p-6 hover:border-brand-strong focus-visible:ring-2 focus-visible:ring-focus"
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      fileInputRef.current?.click();
-                    }
-                  }}
-                >
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    hidden
-                    accept={
-                      type === "image"
-                        ? "image/*"
-                        : type === "video"
-                          ? "video/*"
-                          : ".pdf,.doc,.docx"
-                    }
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      if (file.type.startsWith("image/")) {
-                        setFilePreview(URL.createObjectURL(file));
-                      } else {
-                        setFilePreview(null);
-                      }
-                      setIsUploading(true);
-                      setUploadProgress(0);
-                      setUploadError(null);
-                      try {
-                        const assetType =
-                          type === "video"
-                            ? "post_video"
-                            : type === "document"
-                              ? "post_document"
-                              : "post_image";
-                        const data = await uploadFile(
-                          file,
-                          assetType,
-                          creator?.handle || "",
-                          undefined,
-                          isGated ? "private" : "public",
-                          { onProgress: (pct) => setUploadProgress(pct) },
-                        );
-                        const stored = storedAssetValue(data);
-                        if (stored) {
-                          setUploadedUrl(stored);
-                          setUploadedVisibility(data.visibility);
-                        } else {
-                          throw new Error("Upload failed");
-                        }
-                      } catch (err) {
-                        setUploadError(
-                          err instanceof Error ? err.message : "Upload failed",
-                        );
-                        setFilePreview(null);
-                        setUploadedUrl("");
-                        setUploadedVisibility(null);
-                      } finally {
-                        setIsUploading(false);
-                        setUploadProgress(null);
-                      }
-                    }}
-                  />
-                  {isUploading ? (
-                    <div className="flex flex-col items-center gap-2">
-                      <Loader
-                        className="animate-spin text-brand-strong"
-                        size={28}
-                        aria-hidden="true"
-                      />
-                      <span className="text-caption font-semibold tabular-nums text-brand-strong">
-                        Uploading{uploadProgress !== null ? ` (${uploadProgress}%)` : "..."}
-                      </span>
-                    </div>
-                  ) : uploadedUrl ? (
-                    <div className="flex items-center gap-2 font-semibold text-success">
-                      <UploadCloud className="size-5" aria-hidden="true" /> File ready
-                    </div>
-                  ) : (
-                    <>
-                      <UploadCloud className="size-7 text-muted-fg" aria-hidden="true" />
-                      <p className="mt-2 text-label text-muted-fg">
-                        Tap to add {type} media
-                      </p>
-                      <p className="mt-1 text-caption text-muted-fg">
-                        {type === "video"
-                          ? "Up to 100MB (MP4, MOV, WebM)"
-                          : type === "document"
-                            ? "Up to 25MB (PDF, DOC, DOCX)"
-                            : "Up to 20MB (JPG, PNG, WebP)"}
-                      </p>
-                    </>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="block text-label font-semibold text-fg">
+                    {type === "image" ? "Upload photos (1–3)" : `Upload ${type}`}
+                  </span>
+                  {type === "image" && (
+                    <span className="text-caption font-medium tabular-nums text-muted-fg">
+                      {imageItems.length}/{MAX_POST_IMAGES} selected
+                    </span>
                   )}
                 </div>
-                {filePreview && (
+
+                {!(type === "image" && imageItems.length >= MAX_POST_IMAGES) && (
+                  <div
+                    onClick={() => fileInputRef.current?.click()}
+                    className="flex min-h-40 cursor-pointer flex-col items-center justify-center rounded-control border-2 border-dashed border-line-strong bg-surface p-6 hover:border-brand-strong focus-visible:ring-2 focus-visible:ring-focus"
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        fileInputRef.current?.click();
+                      }
+                    }}
+                  >
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      hidden
+                      multiple={type === "image"}
+                      accept={
+                        type === "image"
+                          ? "image/*"
+                          : type === "video"
+                            ? "video/*"
+                            : ".pdf,.doc,.docx"
+                      }
+                      onChange={async (e) => {
+                        const files = Array.from(e.target.files || []);
+                        e.target.value = "";
+                        if (files.length === 0) return;
+
+                        if (type === "image") {
+                          const remaining = MAX_POST_IMAGES - imageItems.length;
+                          if (remaining <= 0) {
+                            toast.error(`You can attach up to ${MAX_POST_IMAGES} photos.`);
+                            return;
+                          }
+                          const queue = files.slice(0, remaining);
+                          if (files.length > remaining) {
+                            toast.error(
+                              `Maximum ${MAX_POST_IMAGES} photos allowed per post. Uploading the first ${remaining}.`,
+                            );
+                          }
+                          setIsUploading(true);
+                          setUploadError(null);
+                          try {
+                            for (let idx = 0; idx < queue.length; idx++) {
+                              const current = queue[idx];
+                              setUploadingLabel(
+                                queue.length > 1
+                                  ? `Uploading photo ${idx + 1} of ${queue.length}`
+                                  : "Uploading photo",
+                              );
+                              setUploadProgress(0);
+                              const localPreview = URL.createObjectURL(current);
+                              const data = await uploadFile(
+                                current,
+                                "post_image",
+                                creator?.handle || "",
+                                undefined,
+                                isGated ? "private" : "public",
+                                { onProgress: (pct) => setUploadProgress(pct) },
+                              );
+                              const stored = storedAssetValue(data);
+                              if (!stored) {
+                                URL.revokeObjectURL(localPreview);
+                                throw new Error("Upload failed");
+                              }
+                              setImageItems((prev) => [
+                                ...prev,
+                                {
+                                  storedValue: stored,
+                                  previewUrl: localPreview,
+                                  visibility: data.visibility,
+                                },
+                              ]);
+                            }
+                          } catch (err) {
+                            setUploadError(
+                              err instanceof Error ? err.message : "Upload failed",
+                            );
+                          } finally {
+                            setIsUploading(false);
+                            setUploadProgress(null);
+                            setUploadingLabel(null);
+                          }
+                          return;
+                        }
+
+                        const file = files[0];
+                        setFilePreview(null);
+                        setIsUploading(true);
+                        setUploadProgress(0);
+                        setUploadingLabel(null);
+                        setUploadError(null);
+                        try {
+                          const assetType =
+                            type === "video" ? "post_video" : "post_document";
+                          const data = await uploadFile(
+                            file,
+                            assetType,
+                            creator?.handle || "",
+                            undefined,
+                            isGated ? "private" : "public",
+                            { onProgress: (pct) => setUploadProgress(pct) },
+                          );
+                          const stored = storedAssetValue(data);
+                          if (stored) {
+                            setUploadedUrl(stored);
+                            setUploadedVisibility(data.visibility);
+                          } else {
+                            throw new Error("Upload failed");
+                          }
+                        } catch (err) {
+                          setUploadError(
+                            err instanceof Error ? err.message : "Upload failed",
+                          );
+                          setFilePreview(null);
+                          setUploadedUrl("");
+                          setUploadedVisibility(null);
+                        } finally {
+                          setIsUploading(false);
+                          setUploadProgress(null);
+                        }
+                      }}
+                    />
+                    {isUploading ? (
+                      <div className="flex flex-col items-center gap-2">
+                        <Loader
+                          className="animate-spin text-brand-strong"
+                          size={28}
+                          aria-hidden="true"
+                        />
+                        <span className="text-caption font-semibold tabular-nums text-brand-strong">
+                          {uploadingLabel || "Uploading"}
+                          {uploadProgress !== null ? ` (${uploadProgress}%)` : "..."}
+                        </span>
+                      </div>
+                    ) : type !== "image" && uploadedUrl ? (
+                      <div className="flex items-center gap-2 font-semibold text-success">
+                        <UploadCloud className="size-5" aria-hidden="true" /> File ready
+                      </div>
+                    ) : (
+                      <>
+                        <UploadCloud className="size-7 text-muted-fg" aria-hidden="true" />
+                        <p className="mt-2 text-label text-muted-fg">
+                          {type === "image"
+                            ? imageItems.length > 0
+                              ? `Add another photo (${MAX_POST_IMAGES - imageItems.length} left)`
+                              : "Tap to add 1 to 3 photos"
+                            : `Tap to add ${type} media`}
+                        </p>
+                        <p className="mt-1 text-caption text-muted-fg">
+                          {type === "video"
+                            ? "Up to 100MB (MP4, MOV, WebM)"
+                            : type === "document"
+                              ? "Up to 25MB (PDF, DOC, DOCX)"
+                              : "Up to 20MB each (JPG, PNG, WebP)"}
+                        </p>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {type === "image" && imageItems.length > 0 && (
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    {imageItems.map((img, idx) => (
+                      <div
+                        key={`${img.storedValue}-${idx}`}
+                        className="group relative aspect-[4/3] overflow-hidden rounded-control border border-line bg-surface-raised"
+                      >
+                        <img
+                          src={img.previewUrl}
+                          alt={`Selected upload ${idx + 1}`}
+                          className="size-full object-cover"
+                        />
+                        <span className="absolute bottom-1.5 left-1.5 rounded bg-black/70 px-1.5 py-0.5 text-caption font-semibold tabular-nums text-white">
+                          {idx + 1}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (img.previewUrl.startsWith("blob:")) {
+                              URL.revokeObjectURL(img.previewUrl);
+                            }
+                            setImageItems((prev) => prev.filter((_, i) => i !== idx));
+                          }}
+                          aria-label={`Remove photo ${idx + 1}`}
+                          className="absolute top-1.5 right-1.5 flex size-8 items-center justify-center rounded-full bg-black/75 text-white transition-colors hover:bg-danger focus-visible:ring-2 focus-visible:ring-focus"
+                        >
+                          <X className="size-4" aria-hidden="true" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {type !== "image" && filePreview && (
                   <div className="overflow-hidden rounded-control border border-line">
                     <img
                       src={filePreview}
@@ -611,14 +758,12 @@ export function StepComposer() {
                 saveDraft(nextAudience);
               }}
             />
-            {uploadedUrl &&
-              ((isGated && uploadedVisibility !== "private") ||
-                (!isGated && uploadedVisibility === "private")) && (
+            {hasVisibilityMismatch && (
                 <p
                   role="alert"
                   className="rounded-control bg-warning-bg p-3 text-caption font-medium text-warning"
                 >
-                  Because you changed audience between public and gated, return to Content and re-upload the media file so storage matches.
+                  Because you changed audience between public and gated, return to Content and re-upload your media so storage matches.
                 </p>
               )}
           </Card>
@@ -649,8 +794,14 @@ export function StepComposer() {
               {type !== "text" && (
                 <div className="flex items-center justify-between gap-3 text-label">
                   <span className="text-muted-fg">Media</span>
-                  <span className="font-semibold text-fg">
-                    {uploadedUrl ? "Ready" : "Not added"}
+                  <span className="font-semibold tabular-nums text-fg">
+                    {type === "image"
+                      ? imageItems.length > 0
+                        ? `${imageItems.length} ${imageItems.length === 1 ? "photo" : "photos"} ready`
+                        : "Not added"
+                      : uploadedUrl
+                        ? "Ready"
+                        : "Not added"}
                   </span>
                 </div>
               )}

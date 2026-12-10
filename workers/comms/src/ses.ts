@@ -135,7 +135,7 @@ async function signV4(params: {
 }
 
 export const ALLOWED_CREATOR_SENDER_DOMAINS = [
-  "comms.agaseke.me",
+  "mail.agaseke.me",
 ] as const;
 
 export type CreatorSenderDomain = (typeof ALLOWED_CREATOR_SENDER_DOMAINS)[number];
@@ -190,7 +190,7 @@ export interface SesEmailInput {
  * Send one email via Amazon SES v2 (SendEmail). Returns the SES MessageId.
  */
 export async function sendSesEmail(env: Env, input: SesEmailInput): Promise<string> {
-  const region = env.AWS_REGION || "us-east-1";
+  const region = env.AWS_REGION || "eu-north-1";
   if (!env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY) {
     throw new Error("AWS SES credentials are not configured");
   }

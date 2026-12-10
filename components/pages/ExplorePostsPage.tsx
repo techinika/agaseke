@@ -23,6 +23,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Skeleton, SkeletonText } from "@/components/ui/Skeleton";
 import { CustomVideoPlayer } from "@/components/media/CustomVideoPlayer";
+import { PostImageGallery } from "@/components/parts/public/PostImageGallery";
 import { cn } from "@/lib/cn";
 import { estimateReadingMinutes } from "@/lib/readingTime";
 
@@ -101,10 +102,6 @@ export default function ExplorePostsPage({
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<"all" | "articles" | "posts">("all");
   const [documentIndex, setDocumentIndex] = useState<Record<string, number>>({});
-  const [viewingImage, setViewingImage] = useState<{
-    url: string;
-    title: string;
-  } | null>(null);
   const [viewingDocument, setViewingDocument] = useState<{
     url: string;
     title: string;
@@ -470,23 +467,14 @@ export default function ExplorePostsPage({
                     )}
 
                     {item.type === "image" && item.contentUrl && (
-                      <button
-                        type="button"
-                        className="mb-4 block w-full overflow-hidden rounded-control bg-surface-raised text-left"
-                        onClick={() =>
-                          setViewingImage({
-                            url: item.contentUrl,
-                            title: item.title || "Post image",
-                          })
-                        }
-                      >
-                        <img
-                          src={item.contentUrl}
-                          alt={item.title || "Post image"}
-                          className="max-h-96 w-full object-cover transition-opacity hover:opacity-90"
-                          loading="lazy"
-                        />
-                      </button>
+                      <PostImageGallery
+                        postId={item.id}
+                        isPrivate={false}
+                        contentUrl={item.contentUrl}
+                        title={item.title}
+                        variant="feed"
+                        className="mb-4"
+                      />
                     )}
 
                     {item.type === "video" && item.contentUrl && (
@@ -682,22 +670,6 @@ export default function ExplorePostsPage({
           </>
         )}
       </div>
-
-      <Dialog
-        open={!!viewingImage}
-        onClose={() => setViewingImage(null)}
-        title={viewingImage?.title || "Post image"}
-        size="xl"
-        contentClassName="p-2 sm:p-4"
-      >
-        {viewingImage && (
-          <img
-            src={viewingImage.url}
-            alt={viewingImage.title}
-            className="max-h-[75dvh] w-full rounded-control object-contain"
-          />
-        )}
-      </Dialog>
 
       <Dialog
         open={!!viewingDocument}

@@ -113,20 +113,20 @@ All vars are managed in the **Cloudflare Dashboard** → Workers & Pages → `ag
 | `FIREBASE_PROJECT_ID` | no | Firebase project ID |
 | `FIREBASE_CLIENT_EMAIL` | no | Firebase service account email |
 | `FIREBASE_PRIVATE_KEY` | yes | Firebase service account private key |
-| `FROM_EMAIL` | no | Sender address (e.g. `no-reply@comms.agaseke.me`) |
+| `FROM_EMAIL` | no | Sender address (e.g. `no-reply@mail.agaseke.me`) |
 | `FROM_NAME` | no | Sender name (e.g. `Agaseke`) |
 | `APP_URL` | no | Base app URL (e.g. `https://agaseke.me`) |
 | `ASSETS_URL` | no | Base URL for email assets |
 | `AWS_ACCESS_KEY_ID` | yes | AWS access key with SES SendEmail permission |
 | `AWS_SECRET_ACCESS_KEY` | yes | AWS secret access key |
-| `AWS_REGION` | no | AWS region for SES (default `us-east-1`) |
+| `AWS_REGION` | no | AWS region for SES (default `eu-north-1`) |
 | `INTERNAL_AUTH_SECRET` | yes | Shared secret for inter-worker auth (allows `X-Internal-Auth` bypass of Firebase auth) |
 
 ### AWS prerequisites
 
 Before sending, the sender domain must be verified in SES and the account taken out of sandbox mode:
 
-1. **Verify the domain** — SES → Identities → Create identity → Domain: `comms.agaseke.me`, add the SPF/DKIM records SES provides (see [email-best-practices skill](../../.agents/skills/email-best-practices/SKILL.md)).
+1. **Verify the domain** — SES → Identities → Create identity → Domain: `mail.agaseke.me`, add the SPF/DKIM records SES provides (see [email-best-practices skill](../../.agents/skills/email-best-practices/SKILL.md)).
 2. **Create a configuration set** for event tracking (optional but recommended) and attach an SNS topic via Event destinations — see [Webhook](#webhook).
 3. **Create an IAM user** with `ses:SendEmail` (and `ses:SendRawEmail`) scoped to the verified identity, then store its access keys as the AWS secrets above. As an inline policy:
 
@@ -137,13 +137,13 @@ Before sending, the sender domain must be verified in SES and the account taken 
        {
          "Effect": "Allow",
          "Action": ["ses:SendEmail", "ses:SendRawEmail"],
-         "Resource": "arn:aws:ses:us-east-1:YOUR_ACCOUNT_ID:identity/comms.agaseke.me"
+         "Resource": "arn:aws:ses:eu-north-1:YOUR_ACCOUNT_ID:identity/mail.agaseke.me"
        }
      ]
    }
    ```
 
-   > **Gotcha:** `ses:SendEmail` without the matching IAM permission fails with HTTP `403` `AccessDenied` — the worker logs it as `SES api error: status=403, body=... User 'arn:aws:iam::...:user/<name>' is not authorized to perform 'ses:SendEmail' on resource '...identity/comms.agaseke.me'`. Granting the policy above fixes it; no code redeploy is needed.
+   > **Gotcha:** `ses:SendEmail` without the matching IAM permission fails with HTTP `403` `AccessDenied` — the worker logs it as `SES api error: status=403, body=... User 'arn:aws:iam::...:user/<name>' is not authorized to perform 'ses:SendEmail' on resource '...identity/mail.agaseke.me'`. Granting the policy above fixes it; no code redeploy is needed.
 
 4. **Leave sandbox** — SES → Account dashboard → Request production access (needed to send to non-verified recipients).
 

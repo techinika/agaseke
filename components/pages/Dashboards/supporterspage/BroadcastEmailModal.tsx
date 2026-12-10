@@ -75,7 +75,7 @@ export default function BroadcastEmailModal({
           <p className="rounded-control border border-line bg-surface-sunken px-3.5 py-2.5 text-caption text-muted-fg">
             Sending as{" "}
             <span className="font-semibold text-fg">
-              {creatorName || creatorHandle} &lt;{creatorHandle}@comms.agaseke.me&gt;
+              {creatorName || creatorHandle} &lt;{creatorHandle}@mail.agaseke.me&gt;
             </span>{" "}
             with a &ldquo;Sent via Agaseke&rdquo; footer.
           </p>

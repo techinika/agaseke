@@ -52,11 +52,11 @@ import { usePostMediaSrc } from "@/lib/usePostMediaSrc";
 import { SupportSheet } from "@/features/support";
 import { CommunityJoinSheet, type CommunityTierView } from "@/features/community";
 import { MediaAsset } from "@/components/parts/public/MediaAsset";
+import { PostImageGallery } from "@/components/parts/public/PostImageGallery";
 import RichContentRenderer from "@/components/ui/RichContentRenderer";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button, buttonClasses } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { IconButton } from "@/components/ui/IconButton";
 import { Input } from "@/components/ui/Input";
@@ -162,7 +162,6 @@ export default function PostDetailPage({
   const [deleteCommentId, setDeleteCommentId] = useState<string | null>(null);
   const [deletingComment, setDeletingComment] = useState(false);
   const [documentIndex, setDocumentIndex] = useState(0);
-  const [viewingImage, setViewingImage] = useState<string | null>(null);
   const [supportOpen, setSupportOpen] = useState(false);
   const [joinOpen, setJoinOpen] = useState(false);
   const viewCounted = useRef(false);
@@ -669,21 +668,14 @@ export default function PostDetailPage({
             </div>
           )}
 
-          {unlocked && post.type === "image" && !Array.isArray(post.contentUrl) && post.contentUrl && (
-            <button
-              type="button"
-              className="block w-full overflow-hidden border-b border-line bg-surface-raised text-left"
-              onClick={() => setViewingImage(post.contentUrl)}
-              aria-label="View full size image"
-            >
-              <MediaAsset
-                postId={post.id}
-                isPrivate={!!post.isPrivate}
-                url={post.contentUrl}
-                alt={post.title || "Post image"}
-                className="max-h-[34rem] w-full cursor-zoom-in object-contain transition-opacity hover:opacity-95"
-              />
-            </button>
+          {unlocked && post.type === "image" && post.contentUrl && (
+            <PostImageGallery
+              postId={post.id}
+              isPrivate={!!post.isPrivate}
+              contentUrl={post.contentUrl}
+              title={post.title}
+              variant="detail"
+            />
           )}
 
           {unlocked && post.type === "video" && post.contentUrl && (
@@ -1277,24 +1269,6 @@ export default function PostDetailPage({
           </section>
         )}
       </div>
-
-      <Dialog
-        open={!!viewingImage}
-        onClose={() => setViewingImage(null)}
-        title={post.title || "Post image"}
-        size="xl"
-        contentClassName="p-2 sm:p-4"
-      >
-        {viewingImage && (
-          <MediaAsset
-            postId={post.id}
-            isPrivate={!!post.isPrivate}
-            url={viewingImage}
-            alt={post.title || "Post image"}
-            className="max-h-[75dvh] w-full rounded-control object-contain"
-          />
-        )}
-      </Dialog>
 
       <ConfirmDialog
         open={!!deleteCommentId}

@@ -800,7 +800,7 @@ For issues or feature requests, please open an issue on GitHub.
 - **Articles open the reader**: Articles in the explore feed (and the "More from this creator" section on article pages) link directly to the public reader at `/articles/[slug]` via a "Read Article" / "Read more" link — no detour through the post detail page. Non-article posts keep the existing detail view at `/explore/posts/[id]`.
 - **Comment text fix**: Public reader pages (`ArticleReaderPage`, `ExplorePostDetailPage`, `PostDetailPage`) now fall back to `comment.content || comment.text`. Supporter-side comment writers save `text`, so the reader silently dropped the message — comments now display and edit correctly on every public surface.
 - **"More from this creator" icons**: Placeholder tiles now show an icon matching each item's type (Play for video, FileText for documents, Type for text, image/article/post labels) instead of always rendering a document icon.
-- **Comms worker SES diagnostics**: `workers/comms` now logs the SES API `status` + response `body` (and the send-failure `reason`) on every failed send. During the September email outage this surfaced the real cause: the IAM user used by the worker must be granted `ses:SendEmail` on the verified identity `comms.agaseke.me` — see `workers/comms/README.md`.
+- **Comms worker SES diagnostics**: `workers/comms` now logs the SES API `status` + response `body` (and the send-failure `reason`) on every failed send. During the September email outage this surfaced the real cause: the IAM user used by the worker must be granted `ses:SendEmail` on the verified identity `mail.agaseke.me` — see `workers/comms/README.md`.
 
 ### Supporter Feed Search & Feed Count Removal (September 2026)
 
