@@ -20,6 +20,7 @@ import {
   processPaymentEvent,
   type PaymentEventStore,
 } from "./eventProcessor";
+import { normalizePaymentState } from "./stateMachine";
 import {
   WebhookError,
   verifyPaypackEvent,
@@ -549,16 +550,26 @@ export async function handlePaypackWebhook(
   }
 
   let payload: {
+    event_kind?: unknown;
+    ref?: unknown;
+    status?: unknown;
+    amount?: unknown;
+    currency?: unknown;
+    kind?: unknown;
     data?: {
       ref?: unknown;
       status?: unknown;
       amount?: unknown;
       currency?: unknown;
+      kind?: unknown;
     };
   };
   try {
     payload = JSON.parse(body) as typeof payload;
   } catch {
+    await logActivity(env, "error", "payment", "Momo webhook: Invalid JSON payload", {
+      bodyPreview: body.slice(0, 200),
+    }).catch(() => {});
     throw new WebhookError(
       "INVALID_PAYLOAD",
       "Invalid webhook JSON",
@@ -566,8 +577,13 @@ export async function handlePaypackWebhook(
     );
   }
 
-  const { ref, status, amount, currency } = payload.data || {};
+  const dataNode =
+    payload.data && typeof payload.data === "object" ? payload.data : payload;
+  const { ref, status, amount, currency, kind } = dataNode || {};
   if (typeof ref !== "string" || !ref.trim()) {
+    await logActivity(env, "error", "payment", "Momo webhook: Missing transaction ref", {
+      eventKind: typeof payload.event_kind === "string" ? payload.event_kind : undefined,
+    }).catch(() => {});
     throw new WebhookError(
       "MISSING_REFERENCE",
       "Missing transaction ref",
@@ -575,16 +591,25 @@ export async function handlePaypackWebhook(
     );
   }
 
+  const normalizedRef = ref.trim();
   const docs = await firestoreQuery(env, "transactions", "ref", {
-    stringValue: ref,
+    stringValue: normalizedRef,
   });
   if (docs.length === 0) {
+    const normalizedKind = typeof kind === "string" ? kind.trim().toUpperCase() : "";
+    if (normalizedKind === "CASHOUT") {
+      console.log("[paypack-webhook] ignoring unmatched cashout event", {
+        ref: normalizedRef,
+        status: String(status ?? ""),
+      });
+      return { received: true };
+    }
     await logActivity(
       env,
       "error",
       "payment",
       "Momo webhook: Transaction not found",
-      { ref },
+      { ref: normalizedRef, kind: normalizedKind || undefined },
     );
     throw new WebhookError(
       "TRANSACTION_NOT_FOUND",
@@ -598,23 +623,49 @@ export async function handlePaypackWebhook(
   const txData = convertFromFields(doc.fields);
   const updateTime = typeof doc.updateTime === "string" ? doc.updateTime : undefined;
 
-  const verified = verifyPaypackEvent(
-    {
-      ref,
-      status: String(status ?? ""),
-      amount: typeof amount === "number" ? amount : Number(amount),
-      currency: typeof currency === "string" ? currency : undefined,
-    },
-    txData,
-  );
+  let verified;
+  try {
+    verified = verifyPaypackEvent(
+      {
+        ref: normalizedRef,
+        status: String(status ?? ""),
+        amount: typeof amount === "number" ? amount : Number(amount),
+        currency: typeof currency === "string" ? currency : undefined,
+      },
+      txData,
+    );
+  } catch (err) {
+    if (err instanceof WebhookError) {
+      console.error("[paypack-webhook] verification failed", {
+        code: err.code,
+        message: err.message,
+        ref: normalizedRef,
+        eventStatus: String(status ?? ""),
+        eventAmount: amount,
+        eventCurrency: currency ?? null,
+        storedAmount: txData.amount ?? null,
+        storedCurrency: txData.currency ?? null,
+      });
+      await logActivity(env, "error", "payment", `Momo webhook rejected: ${err.message}`, {
+        code: err.code,
+        ref: normalizedRef,
+        eventStatus: String(status ?? ""),
+        eventAmount: typeof amount === "number" ? amount : Number(amount),
+        eventCurrency: typeof currency === "string" ? currency : null,
+        storedAmount: txData.amount ?? null,
+        storedCurrency: txData.currency ?? null,
+      }).catch(() => {});
+    }
+    throw err;
+  }
 
   const result = await processPaymentEvent(createFirestoreEventStore(env), {
-    eventId: `paypack:${ref}:${String(status ?? "").toLowerCase()}`,
+    eventId: `paypack:${normalizedRef}:${String(status ?? "").toLowerCase()}`,
     docId,
     updateTime,
     txData,
     nextState: verified.state,
-    paymentRef: ref,
+    paymentRef: normalizedRef,
     provider: "paypack",
     providerStatus: String(status ?? ""),
     outboxFields:
@@ -632,17 +683,161 @@ export async function handlePaypackWebhook(
             env,
             txData,
             verified.amount,
-            ref,
+            normalizedRef,
             "momo",
           )
         : undefined,
   });
 
   if (result.duplicate) {
-    console.log("[paypack-webhook] duplicate event ignored", { ref });
+    console.log("[paypack-webhook] duplicate event ignored", { ref: normalizedRef });
   }
 
   return { received: true };
+}
+
+export interface ManualConfirmInput {
+  ref?: string;
+  docId?: string;
+  adminUid: string;
+  adminEmail?: string | null;
+  note?: string;
+}
+
+export interface ManualConfirmResult {
+  received: true;
+  alreadySuccessful: boolean;
+  ref: string;
+  docId: string;
+  credited: boolean;
+  dispatched: boolean;
+}
+
+export async function confirmTransactionManually(
+  env: Env,
+  input: ManualConfirmInput,
+): Promise<ManualConfirmResult> {
+  const cleanRef = (input.ref || "").trim();
+  const cleanDocId = (input.docId || "").trim();
+  if (!cleanRef && !cleanDocId) {
+    throw new WebhookError("MISSING_REFERENCE", "Transaction reference or docId is required", 400);
+  }
+
+  let doc: { name: string; fields: Record<string, unknown>; updateTime?: string } | null = null;
+  if (cleanDocId) {
+    const fetched = await firestoreGet(env, `transactions/${encodeURIComponent(cleanDocId)}`);
+    if (fetched?.fields) {
+      doc = {
+        name: fetched.name || `transactions/${cleanDocId}`,
+        fields: fetched.fields,
+        updateTime: fetched.updateTime,
+      };
+    }
+  }
+  if (!doc && cleanRef) {
+    const queried = await firestoreQuery(env, "transactions", "ref", { stringValue: cleanRef }, 1);
+    if (queried[0]) {
+      doc = queried[0];
+    } else {
+      const byId = await firestoreGet(env, `transactions/${encodeURIComponent(cleanRef)}`);
+      if (byId?.fields) {
+        doc = {
+          name: byId.name || `transactions/${cleanRef}`,
+          fields: byId.fields,
+          updateTime: byId.updateTime,
+        };
+      }
+    }
+  }
+
+  if (!doc) {
+    throw new WebhookError("TRANSACTION_NOT_FOUND", "Transaction not found", 404);
+  }
+
+  const docId = extractDocId(doc.name);
+  const txData = convertFromFields(doc.fields);
+  const updateTime = typeof doc.updateTime === "string" ? doc.updateTime : undefined;
+  const ref = String(txData.ref || cleanRef || docId).trim();
+  const currentState = normalizePaymentState(txData.status);
+
+  if (currentState === "successful") {
+    return {
+      received: true,
+      alreadySuccessful: true,
+      ref,
+      docId,
+      credited: false,
+      dispatched: false,
+    };
+  }
+
+  if (currentState === "failed" || currentState === "expired") {
+    throw new WebhookError(
+      "INVALID_STATE",
+      `Cannot manually confirm a ${currentState} transaction.`,
+      409,
+    );
+  }
+
+  const totalAmount = Number(txData.amount ?? 0);
+  if (!Number.isFinite(totalAmount) || totalAmount <= 0) {
+    throw new WebhookError("STORED_AMOUNT_MISSING", "Stored transaction has no valid amount", 400);
+  }
+
+  const paymentMethod: "momo" | "card" =
+    txData.paymentMethod === "card" || ref.startsWith("AGS-CARD-") ? "card" : "momo";
+
+  let dispatched = false;
+  const runDispatch = dispatchSuccess(env, txData, totalAmount, ref, paymentMethod);
+  const result = await processPaymentEvent(createFirestoreEventStore(env), {
+    eventId: `manual:${ref}:${docId}`,
+    docId,
+    updateTime,
+    txData,
+    nextState: "successful",
+    extraFields: {
+      confirmedManually: true,
+      confirmedByUid: input.adminUid,
+      ...(input.adminEmail ? { confirmedByEmail: input.adminEmail } : {}),
+      ...(input.note ? { confirmationNote: input.note.slice(0, 500) } : {}),
+      verifiedBy: "admin_manual",
+    },
+    paymentRef: ref,
+    provider: "manual",
+    providerStatus: "admin_manual_confirmed",
+    outboxFields: {
+      txType: (txData.type as string) || "support",
+      paymentMethod,
+      totalAmount,
+      txData,
+    },
+    dispatch: async () => {
+      const ok = await runDispatch();
+      dispatched = ok;
+      return ok;
+    },
+  });
+
+  await logActivity(env, "info", "payment", `Transaction manually confirmed by admin`, {
+    ref,
+    docId,
+    adminUid: input.adminUid,
+    adminEmail: input.adminEmail || undefined,
+    amount: totalAmount,
+    currency: String(txData.currency || "RWF"),
+    credited: result.credited,
+    dispatched,
+    note: input.note ? input.note.slice(0, 300) : undefined,
+  }).catch(() => {});
+
+  return {
+    received: true,
+    alreadySuccessful: false,
+    ref,
+    docId,
+    credited: result.credited,
+    dispatched,
+  };
 }
 
 export async function handlePesapalIPN(

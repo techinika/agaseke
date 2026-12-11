@@ -368,11 +368,14 @@ export async function retryTransaction(
     merchant_reference?: string;
   };
   if (method === "momo") {
-    result = await initiateMomoPayment(env, payload, uid, idempotencyKey);
+    result = await initiateMomoPayment(env, payload, uid, idempotencyKey, {
+      userEmail: options.userEmail,
+    });
   } else {
-    if (!payload.email) payload.email = "supporter@agaseke.me";
+    if (!payload.email) payload.email = options.userEmail || "supporter@agaseke.me";
     result = await initiateCardPayment(env, payload, uid, idempotencyKey, {
       requestOrigin: options.requestOrigin,
+      userEmail: options.userEmail,
     });
   }
 

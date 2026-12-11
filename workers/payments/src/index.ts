@@ -1,10 +1,19 @@
 import { requireAuth } from "./auth";
 import { corsHeaders } from "./cors";
 import { handleHealthRequest } from "./health";
+import {
+  inspectPaymentsConfig,
+  inspectTransactionRef,
+  isAdminUser,
+  probePaypackAuth,
+  probePesapalAuth,
+  testPaypackWebhookHmac,
+} from "./diagnostics";
 import type { Env, InitRequest, PesapalIPNPayload } from "./types";
 import { initiateMomoPayment } from "./services/momo";
 import { initiateCardPayment } from "./services/card";
 import {
+  confirmTransactionManually,
   drainDispatchOutbox,
   expireStalePendingTransactions,
   handlePaypackWebhook,
@@ -23,6 +32,41 @@ import { createCheckoutQuote } from "./services/quotes";
 import { createPaymentRepository } from "./services/repository";
 import { isCurrencyCode } from "./money/registry.generated";
 import type { ExecutionContext } from "@cloudflare/workers-types";
+
+function timingSafeEqual(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const aBytes = enc.encode(a);
+  const bBytes = enc.encode(b);
+  if (aBytes.byteLength !== bBytes.byteLength) return false;
+  let diff = 0;
+  for (let i = 0; i < aBytes.byteLength; i += 1) {
+    diff |= aBytes[i] ^ bBytes[i];
+  }
+  return diff === 0;
+}
+
+async function requireInternalOrAdmin(
+  request: Request,
+  env: Env,
+  origin: string | null,
+): Promise<{ uid: string; email: string | null; viaInternal: boolean } | Response> {
+  const internal = request.headers.get("X-Internal-Auth");
+  if (
+    internal &&
+    env.INTERNAL_AUTH_SECRET &&
+    timingSafeEqual(internal, env.INTERNAL_AUTH_SECRET)
+  ) {
+    return { uid: "internal-admin", email: null, viaInternal: true };
+  }
+
+  const auth = await requireAuth(request, env.FIREBASE_API_KEY, env.FIREBASE_PROJECT_ID);
+  if (auth instanceof Response) return auth;
+  const admin = await isAdminUser(auth.uid, env);
+  if (!admin) {
+    return json({ error: "Insufficient permissions" }, 403, origin);
+  }
+  return { uid: auth.uid, email: auth.email, viaInternal: false };
+}
 
 function json(data: unknown, status = 200, origin?: string | null): Response {
   return new Response(JSON.stringify(data), {
@@ -85,7 +129,7 @@ export default {
       }
 
       try {
-        if (path === "/health" && request.method === "GET") {
+        if ((path === "/health" || path === "/diagnostics") && request.method === "GET") {
           return handleHealthRequest(request, env, "agaseke-payments");
         }
 
@@ -112,6 +156,21 @@ export default {
           );
         }
 
+        if (
+          path === "/api/payments/webhooks/paypack" &&
+          (request.method === "HEAD" || request.method === "GET")
+        ) {
+          return new Response(
+            request.method === "HEAD"
+              ? null
+              : JSON.stringify({ ok: true, service: "agaseke-payments", endpoint: "paypack-webhook" }),
+            {
+              status: 200,
+              headers: { "content-type": "application/json", ...corsHeaders(origin) },
+            },
+          );
+        }
+
         if (path === "/api/payments/webhooks/paypack" && request.method === "POST") {
           const limited = isRateLimited(request, 20, 60000);
           if (limited) return limited;
@@ -124,6 +183,27 @@ export default {
           const signature = request.headers.get("x-paypack-signature");
           const result = await handlePaypackWebhook(env, body, signature);
           console.log("[paypack-webhook] completed", result);
+          return json(result, 200, origin);
+        }
+
+        if (path === "/api/payments/webhooks/pesapal" && request.method === "HEAD") {
+          return new Response(null, { status: 200, headers: corsHeaders(origin) });
+        }
+
+        if (path === "/api/payments/webhooks/pesapal" && request.method === "GET") {
+          const orderTrackingId = url.searchParams.get("OrderTrackingId") || "";
+          const orderMerchantReference = url.searchParams.get("OrderMerchantReference") || "";
+          const orderNotificationType = url.searchParams.get("OrderNotificationType") || "";
+          if (!orderTrackingId && !orderMerchantReference && !orderNotificationType) {
+            return json({ ok: true, service: "agaseke-payments", endpoint: "pesapal-ipn" }, 200, origin);
+          }
+          const limited = isRateLimited(request, 20, 60000);
+          if (limited) return limited;
+          const result = await handlePesapalIPN(env, {
+            OrderTrackingId: orderTrackingId,
+            OrderMerchantReference: orderMerchantReference,
+            OrderNotificationType: orderNotificationType,
+          });
           return json(result, 200, origin);
         }
 
@@ -153,6 +233,76 @@ export default {
 
         if (request.method !== "POST") {
           return json({ error: "Method not allowed" }, 405, origin);
+        }
+
+        if (path === "/api/payments/diagnostics/test") {
+          const adminAuth = await requireInternalOrAdmin(request, env, origin);
+          if (adminAuth instanceof Response) return adminAuth;
+          const body = (await request.json().catch(() => ({}))) as { txRef?: string };
+          const txRef = typeof body?.txRef === "string" ? body.txRef.trim() : "";
+
+          const environment = inspectPaymentsConfig(env);
+          const [paypackWithToken, pesapal, webhookSelfTest] = await Promise.all([
+            probePaypackAuth(env, Boolean(txRef)),
+            probePesapalAuth(env),
+            testPaypackWebhookHmac(env),
+          ]);
+          const paypackToken = paypackWithToken.token ?? null;
+          const { token: _discardedToken, ...paypack } = paypackWithToken;
+          void _discardedToken;
+
+          const transaction = txRef
+            ? await inspectTransactionRef(env, txRef, paypackToken)
+            : null;
+
+          const ok =
+            environment.summary.ok &&
+            paypack.ok &&
+            pesapal.ok &&
+            webhookSelfTest.ok;
+
+          return json(
+            {
+              ok,
+              checkedAt: new Date().toISOString(),
+              environment,
+              paypack,
+              pesapal,
+              webhookSelfTest,
+              transaction,
+            },
+            200,
+            origin,
+          );
+        }
+
+        if (path === "/api/payments/admin/confirm") {
+          const adminAuth = await requireInternalOrAdmin(request, env, origin);
+          if (adminAuth instanceof Response) return adminAuth;
+          const body = await parseJsonBody<{
+            ref?: string;
+            docId?: string;
+            note?: string;
+            adminUid?: string;
+            adminEmail?: string;
+          }>(request);
+          const resolvedAdminUid =
+            adminAuth.viaInternal && typeof body.adminUid === "string" && body.adminUid.trim()
+              ? body.adminUid.trim()
+              : adminAuth.uid;
+          const resolvedAdminEmail =
+            adminAuth.viaInternal && typeof body.adminEmail === "string" && body.adminEmail.trim()
+              ? body.adminEmail.trim()
+              : adminAuth.email;
+
+          const result = await confirmTransactionManually(env, {
+            ref: body.ref,
+            docId: body.docId,
+            adminUid: resolvedAdminUid,
+            adminEmail: resolvedAdminEmail,
+            note: typeof body.note === "string" ? body.note.trim() : undefined,
+          });
+          return json(result, 200, origin);
         }
 
         const auth = await requireAuth(request, env.FIREBASE_API_KEY, env.FIREBASE_PROJECT_ID);
@@ -207,6 +357,7 @@ export default {
             body,
             auth.uid,
             request.headers.get("idempotency-key") ?? undefined,
+            { userEmail: auth.email },
           );
           return json(result, 200, origin);
         }
@@ -225,7 +376,7 @@ export default {
             body,
             auth.uid,
             request.headers.get("idempotency-key") ?? undefined,
-            { requestOrigin: origin },
+            { requestOrigin: origin, userEmail: auth.email },
           );
           return json(result, 200, origin);
         }
@@ -310,6 +461,13 @@ export default {
           return json({ error: err.message, code: err.code }, err.statusCode, origin);
         }
         if (err instanceof WebhookError) {
+          console.error("[payments] webhook error", {
+            method: request.method,
+            path: url.pathname,
+            code: err.code,
+            statusCode: err.statusCode,
+            message: err.message,
+          });
           return json({ error: err.message, code: err.code }, err.statusCode, origin);
         }
         const message = err instanceof Error ? err.message : "Internal error";

@@ -290,12 +290,26 @@ export async function handleSupportCallback(
           ) {
             supporterEmail = parsedSupporterProfile.email.trim();
           }
-          if (
-            !supporterDisplayName &&
-            typeof parsedSupporterProfile?.displayName === "string" &&
-            parsedSupporterProfile.displayName.trim()
-          ) {
-            supporterDisplayName = parsedSupporterProfile.displayName.trim();
+          if (!supporterDisplayName && parsedSupporterProfile) {
+            const fullName = [
+              typeof parsedSupporterProfile.firstName === "string"
+                ? parsedSupporterProfile.firstName.trim()
+                : "",
+              typeof parsedSupporterProfile.lastName === "string"
+                ? parsedSupporterProfile.lastName.trim()
+                : "",
+            ]
+              .filter(Boolean)
+              .join(" ");
+            const candidateName =
+              (typeof parsedSupporterProfile.displayName === "string" &&
+                parsedSupporterProfile.displayName.trim()) ||
+              (typeof parsedSupporterProfile.name === "string" &&
+                parsedSupporterProfile.name.trim()) ||
+              fullName;
+            if (candidateName) {
+              supporterDisplayName = candidateName;
+            }
           }
         }
 

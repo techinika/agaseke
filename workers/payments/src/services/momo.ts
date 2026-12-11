@@ -44,6 +44,7 @@ export async function initiateMomoPayment(
   body: InitRequest,
   uid: string,
   idempotencyKey?: string,
+  options: { userEmail?: string | null } = {},
 ): Promise<PaymentInitResult> {
   const phone = normalizeMomoPhone(body.phone);
   const repo = createPaymentRepository(env);
@@ -186,6 +187,24 @@ export async function initiateMomoPayment(
       );
     }
 
+    const rawBuyerEmail =
+      (typeof body.buyerEmail === "string" && body.buyerEmail.trim()) ||
+      (typeof body.email === "string" && body.email.trim()) ||
+      resolved.buyerEmail ||
+      resolved.attendeeEmail ||
+      (typeof options.userEmail === "string" && options.userEmail.trim()) ||
+      "";
+    const rawBuyerName =
+      (typeof body.buyerName === "string" && body.buyerName.trim()) ||
+      [
+        typeof body.firstName === "string" ? body.firstName.trim() : "",
+        typeof body.lastName === "string" ? body.lastName.trim() : "",
+      ]
+        .filter(Boolean)
+        .join(" ") ||
+      resolved.buyerName ||
+      "";
+
     const now = new Date().toISOString();
     const txFields: Record<string, unknown> = {
       ref: payData.ref,
@@ -197,6 +216,11 @@ export async function initiateMomoPayment(
       creatorUid: resolved.creatorUid,
       supporterId: uid,
       buyerId: uid,
+      ...(rawBuyerEmail ? { buyerEmail: rawBuyerEmail } : {}),
+      ...(rawBuyerName ? { buyerName: rawBuyerName } : {}),
+      ...((resolved.type === "support" || resolved.type === "gift") && rawBuyerName
+        ? { supporterName: rawBuyerName }
+        : {}),
       includeReferral: resolved.includeReferral,
       referralUid: resolved.referralUid,
       referralId: resolved.referralId,
@@ -253,20 +277,20 @@ export async function initiateMomoPayment(
       }
       txFields.couponCode = resolved.couponCode || "";
       txFields.discount = resolved.discount || 0;
-      txFields.buyerName = resolved.buyerName || "";
-      txFields.buyerEmail = resolved.buyerEmail || "";
+      txFields.buyerName = resolved.buyerName || rawBuyerName;
+      txFields.buyerEmail = resolved.buyerEmail || rawBuyerEmail;
     }
 
     if (resolved.type === "booking") {
       txFields.bookingId = resolved.bookingId;
-      txFields.buyerName = resolved.buyerName || "";
-      txFields.buyerEmail = resolved.buyerEmail || "";
+      txFields.buyerName = resolved.buyerName || rawBuyerName;
+      txFields.buyerEmail = resolved.buyerEmail || rawBuyerEmail;
     }
 
     if (resolved.type === "gathering") {
       txFields.gatheringId = resolved.gatheringId;
-      txFields.attendeeName = resolved.attendeeName || "";
-      txFields.attendeeEmail = resolved.attendeeEmail || "";
+      txFields.attendeeName = resolved.attendeeName || rawBuyerName;
+      txFields.attendeeEmail = resolved.attendeeEmail || rawBuyerEmail;
       txFields.attendeePhoto = resolved.attendeePhoto || "";
     }
 
@@ -275,6 +299,9 @@ export async function initiateMomoPayment(
       txFields.communityInterval = resolved.communityInterval || "";
       txFields.communitySubscriptionId =
         resolved.communitySubscriptionId || "";
+      if (rawBuyerEmail) {
+        txFields.buyerEmail = rawBuyerEmail;
+      }
     }
 
     const doc = await firestorePost(env, "transactions", {

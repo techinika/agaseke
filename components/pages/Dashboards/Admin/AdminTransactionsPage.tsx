@@ -2,6 +2,8 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  AlertTriangle,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   CreditCard,
@@ -161,6 +163,11 @@ function sanitizeUrl(raw: string): string {
   return "";
 }
 
+function canManuallyConfirm(status: string): boolean {
+  const s = (status || "").trim().toLowerCase();
+  return s === "pending" || s === "stalled" || s === "processing" || s === "initiated";
+}
+
 export default function AdminTransactionsPage() {
   const [transactions, setTransactions] = useState<AdminTransactionItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -184,6 +191,10 @@ export default function AdminTransactionsPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [selectedTx, setSelectedTx] = useState<AdminTransactionItem | null>(null);
+  const [confirmTargetTx, setConfirmTargetTx] = useState<AdminTransactionItem | null>(null);
+  const [verifiedReceived, setVerifiedReceived] = useState(false);
+  const [confirmNote, setConfirmNote] = useState("");
+  const [confirming, setConfirming] = useState(false);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -272,6 +283,78 @@ export default function AdminTransactionsPage() {
     } finally {
       setRefreshing(false);
       setLoading(false);
+    }
+  };
+
+  const openConfirmModal = (tx: AdminTransactionItem) => {
+    setConfirmTargetTx(tx);
+    setVerifiedReceived(false);
+    setConfirmNote("");
+  };
+
+  const closeConfirmModal = () => {
+    if (confirming) return;
+    setConfirmTargetTx(null);
+    setVerifiedReceived(false);
+    setConfirmNote("");
+  };
+
+  const handleManualConfirm = async () => {
+    if (!confirmTargetTx || !verifiedReceived) return;
+    setConfirming(true);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) {
+        toast.error("Admin session expired. Please sign in again.");
+        return;
+      }
+
+      const res = await fetch("/api/admin/transactions/confirm", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          docId: confirmTargetTx.id,
+          ref: confirmTargetTx.ref,
+          verifiedReceived: true,
+          ...(confirmNote.trim() ? { note: confirmNote.trim() } : {}),
+        }),
+      });
+
+      const payload = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        alreadySuccessful?: boolean;
+        dispatched?: boolean;
+        warning?: string;
+        error?: string;
+      };
+
+      if (!res.ok) {
+        toast.error(payload.error || "Failed to manually confirm transaction.");
+        return;
+      }
+
+      if (payload.alreadySuccessful) {
+        toast.success("Transaction was already confirmed as successful.");
+      } else if (payload.warning) {
+        toast.warning(`Payment confirmed, with note: ${payload.warning}`);
+      } else {
+        toast.success("Payment confirmed manually, balances credited, and emails queued.");
+      }
+
+      setConfirmTargetTx(null);
+      setVerifiedReceived(false);
+      setConfirmNote("");
+      setSelectedTx(null);
+      await handleRefresh(true);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to manually confirm transaction.",
+      );
+    } finally {
+      setConfirming(false);
     }
   };
 
@@ -533,13 +616,24 @@ export default function AdminTransactionsPage() {
                         {formatDate(tx.createdAt)}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setSelectedTx(tx)}
-                        >
-                          Details
-                        </Button>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {canManuallyConfirm(tx.status) && (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => openConfirmModal(tx)}
+                            >
+                              Confirm
+                            </Button>
+                          )}
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setSelectedTx(tx)}
+                          >
+                            Details
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -568,7 +662,7 @@ export default function AdminTransactionsPage() {
                       {statusLabel(tx.status)}
                     </span>
                   </div>
-                  <div className="mt-3 flex items-center justify-between border-t border-line pt-3">
+                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-line pt-3">
                     <div>
                       <p className="text-title font-bold tabular-nums text-fg">
                         {formatCurrency(tx.amount, tx.currency)}
@@ -578,13 +672,24 @@ export default function AdminTransactionsPage() {
                         {formatDate(tx.createdAt)}
                       </p>
                     </div>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => setSelectedTx(tx)}
-                    >
-                      Details
-                    </Button>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {canManuallyConfirm(tx.status) && (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          onClick={() => openConfirmModal(tx)}
+                        >
+                          Confirm
+                        </Button>
+                      )}
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setSelectedTx(tx)}
+                      >
+                        Details
+                      </Button>
+                    </div>
                   </div>
                 </Card>
               ))}
@@ -756,6 +861,168 @@ export default function AdminTransactionsPage() {
                 </div>
               )}
             </dl>
+
+            {canManuallyConfirm(selectedTx.status) && (
+              <div className="mt-5 flex justify-end border-t border-line pt-4">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => openConfirmModal(selectedTx)}
+                  leadingIcon={<CheckCircle2 className="size-4" aria-hidden="true" />}
+                >
+                  Confirm Payment Manually
+                </Button>
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {confirmTargetTx && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-fg/40 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Confirm transaction ${confirmTargetTx.ref} manually`}
+        >
+          <Card className="max-h-[90vh] w-full max-w-lg overflow-y-auto p-5 sm:p-6">
+            <div className="mb-4 flex items-start justify-between gap-3 border-b border-line pb-3">
+              <div>
+                <p className="text-caption font-semibold uppercase tracking-wider text-brand-strong">
+                  Manual Payment Confirmation
+                </p>
+                <h2 className="mt-0.5 text-title font-bold text-fg">
+                  Confirm {formatCurrency(confirmTargetTx.amount, confirmTargetTx.currency)}
+                </h2>
+              </div>
+              <button
+                type="button"
+                aria-label="Close confirmation dialog"
+                onClick={closeConfirmModal}
+                disabled={confirming}
+                className="rounded-control p-1.5 text-muted-fg hover:bg-surface-sunken hover:text-fg disabled:opacity-50"
+              >
+                <X className="size-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div
+              role="alert"
+              className="mb-4 flex items-start gap-3 rounded-control border border-warning/40 bg-warning-bg p-3.5 text-caption text-fg"
+            >
+              <AlertTriangle
+                className="mt-0.5 size-4 shrink-0 text-warning"
+                aria-hidden="true"
+              />
+              <div className="space-y-1">
+                <p className="font-bold text-warning">
+                  Verify funds were received before confirming
+                </p>
+                <p>
+                  Check your payment provider dashboard (Paypack, Airtel/MTN MoMo, or
+                  Pesapal) first to make sure the money actually settled. Confirming this
+                  transaction credits the creator&apos;s dashboard balance, records platform
+                  revenue, and sends the creator and supporter thank-you emails.
+                </p>
+              </div>
+            </div>
+
+            {confirmTargetTx.retriedRef && (
+              <div className="mb-4 rounded-control border border-danger/30 bg-danger-bg px-3.5 py-2.5 text-caption text-danger">
+                This attempt was retried as{" "}
+                <span className="font-mono font-semibold">
+                  {confirmTargetTx.retriedRef}
+                </span>
+                . Make sure that retry did not already succeed before confirming this
+                attempt.
+              </div>
+            )}
+
+            <dl className="mb-4 grid grid-cols-2 gap-x-4 gap-y-2.5 rounded-control border border-line bg-surface-raised p-3.5 text-caption">
+              <div>
+                <dt className="text-muted-fg">Reference</dt>
+                <dd className="break-all font-mono font-semibold text-fg">
+                  {confirmTargetTx.ref}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-muted-fg">Type / Method</dt>
+                <dd className="font-semibold text-fg">
+                  {typeLabel(confirmTargetTx.type)} ·{" "}
+                  {confirmTargetTx.paymentMethod === "card" ? "Card" : "MoMo"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-muted-fg">Creator</dt>
+                <dd className="font-semibold text-fg">
+                  {confirmTargetTx.creatorName ||
+                    (confirmTargetTx.creatorId ? `@${confirmTargetTx.creatorId}` : "—")}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-muted-fg">Payer</dt>
+                <dd className="font-semibold text-fg">
+                  {confirmTargetTx.payerName ||
+                    confirmTargetTx.payerEmail ||
+                    confirmTargetTx.phone ||
+                    "Anonymous"}
+                </dd>
+              </div>
+            </dl>
+
+            <div className="space-y-4">
+              <div>
+                <label
+                  htmlFor="manual-confirm-note"
+                  className="mb-1.5 block text-caption font-semibold text-fg"
+                >
+                  Verification Note (Optional)
+                </label>
+                <input
+                  id="manual-confirm-note"
+                  type="text"
+                  maxLength={500}
+                  value={confirmNote}
+                  onChange={(e) => setConfirmNote(e.target.value)}
+                  placeholder="e.g. Confirmed settled in Paypack dashboard"
+                  className="h-10 w-full rounded-control border border-line bg-surface px-3 text-label text-fg placeholder:text-muted-fg focus:border-brand-strong focus:outline-none"
+                />
+              </div>
+
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-control border border-line bg-surface p-3 text-caption text-fg">
+                <input
+                  type="checkbox"
+                  checked={verifiedReceived}
+                  onChange={(e) => setVerifiedReceived(e.target.checked)}
+                  className="mt-0.5 size-4 shrink-0 rounded border-line text-brand-strong focus:ring-brand-strong"
+                />
+                <span>
+                  I checked the payment provider dashboard and confirmed that the money for
+                  this transaction was received.
+                </span>
+              </label>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={confirming}
+                  onClick={closeConfirmModal}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={confirming}
+                  disabled={!verifiedReceived}
+                  onClick={() => void handleManualConfirm()}
+                  leadingIcon={<CheckCircle2 className="size-4" aria-hidden="true" />}
+                >
+                  Confirm &amp; Credit Creator
+                </Button>
+              </div>
+            </div>
           </Card>
         </div>
       )}

@@ -111,6 +111,25 @@ describe("paypack webhook verification", () => {
       ),
     ).toThrow(/reference/i);
   });
+
+  it("accepts Paypack webhooks that omit currency when stored transaction is RWF", () => {
+    const result = verifyPaypackEvent(
+      { ref: "ref-rwf", status: "successful", amount: 5000 },
+      { ref: "ref-rwf", amount: 5000, currency: "RWF" },
+    );
+    expect(result.state).toBe("successful");
+    expect(result.amount).toBe(5000);
+    expect(result.currency).toBe("RWF");
+  });
+
+  it("rejects Paypack webhooks that omit currency when stored transaction is non-RWF", () => {
+    expect(() =>
+      verifyPaypackEvent(
+        { ref: "ref-usd", status: "successful", amount: 10 },
+        { ref: "ref-usd", amount: 10, currency: "USD" },
+      ),
+    ).toThrow(/currency/i);
+  });
 });
 
 describe("pesapal status verification", () => {

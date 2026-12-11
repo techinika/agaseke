@@ -78,7 +78,7 @@ export async function initiateCardPayment(
   body: InitRequest,
   uid: string,
   idempotencyKey?: string,
-  options: { requestOrigin?: string | null } = {},
+  options: { requestOrigin?: string | null; userEmail?: string | null } = {},
 ): Promise<PaymentInitResult> {
   const repo = createPaymentRepository(env);
   const quote = await loadCheckoutQuote(repo, body.quoteId, uid, body);
@@ -111,9 +111,11 @@ export async function initiateCardPayment(
   }
 
   const email =
+    (typeof body.buyerEmail === "string" && body.buyerEmail.trim()) ||
     (typeof body.email === "string" && body.email.trim()) ||
     resolved.buyerEmail ||
     resolved.attendeeEmail ||
+    (typeof options.userEmail === "string" && options.userEmail.trim()) ||
     "support@agaseke.com";
 
   const pesapalUrl = (env.PESAPAL_URL || "").trim().replace(/\/+$/, "");
@@ -324,6 +326,12 @@ export async function initiateCardPayment(
     }
 
     const now = new Date().toISOString();
+    const resolvedFullName =
+      rawBuyerName ||
+      [firstName, lastName]
+        .filter((part) => part && part !== "Supporter" && part !== "Agaseke")
+        .join(" ")
+        .trim();
     const txFields: Record<string, unknown> = {
       ref: merchantRef,
       orderTrackingId: payData.order_tracking_id || "",
@@ -336,6 +344,11 @@ export async function initiateCardPayment(
       creatorUid: resolved.creatorUid,
       supporterId: uid,
       buyerId: uid,
+      ...(email && email !== "support@agaseke.com" ? { buyerEmail: email } : {}),
+      ...(resolvedFullName ? { buyerName: resolvedFullName } : {}),
+      ...((resolved.type === "support" || resolved.type === "gift") && resolvedFullName
+        ? { supporterName: resolvedFullName }
+        : {}),
       includeReferral: resolved.includeReferral,
       referralUid: resolved.referralUid,
       referralId: resolved.referralId,

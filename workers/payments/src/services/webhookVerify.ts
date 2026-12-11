@@ -202,7 +202,14 @@ export function verifyPaypackEvent(
     );
   }
 
-  if (!currenciesMatch(event.currency, stored.currency)) {
+  if (str(event.currency)) {
+    if (!currenciesMatch(event.currency, stored.currency)) {
+      throw new WebhookError(
+        "CURRENCY_MISMATCH",
+        "Paypack currency does not match the stored transaction",
+      );
+    }
+  } else if (str(stored.currency).toUpperCase() !== "RWF") {
     throw new WebhookError(
       "CURRENCY_MISMATCH",
       "Paypack currency does not match the stored transaction",

@@ -193,6 +193,8 @@ export function SupportModal({
         creatorHandle: creatorId,
         amount: numericAmount,
         phone: cleanedPhone,
+        email: currentUser?.email || undefined,
+        buyerName: currentUser?.displayName || undefined,
         message: message ?? "",
         currency: selectedCurrency,
         idempotencyKey: crypto.randomUUID(),
