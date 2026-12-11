@@ -1,13 +1,10 @@
 /**
- * Firestore activity audit for the comms worker.
+ * Firestore error audit for Cloudflare workers.
  *
- * Records every REST database operation (GET/POST/PATCH/DELETE) to the
- * `activityLogs` collection — including failures. Logging is fully
- * asynchronous and fire-and-forget:
- *  - Fetch paths defer the writes via `ctx.waitUntil` (drainPending), so they
- *    complete after the response without ever delaying the client.
- *  - Queue/scheduled paths should `await flushPending()` before returning.
- *  - Any failure to record is swallowed — a user never sees or feels it.
+ * Records unexpected Firestore REST failures (excluding expected GET 404
+ * document-existence probes) to `activityLogs`, skipping self-referential
+ * `activityLogs` paths to avoid recursive write amplification and reusing the
+ * caller's Bearer token whenever present.
  */
 
 import type { ExecutionContext } from "@cloudflare/workers-types";
@@ -35,6 +32,27 @@ function normalizePrivateKey(key: string): string {
 }
 
 let cachedToken: { token: string; expiresAt: number } | null = null;
+
+function extractBearerToken(headers?: HeadersInit): string | null {
+  if (!headers) return null;
+  let authHeader: string | null = null;
+  if (headers instanceof Headers) {
+    authHeader = headers.get("Authorization") ?? headers.get("authorization");
+  } else if (Array.isArray(headers)) {
+    const match = headers.find(([key]) => key.toLowerCase() === "authorization");
+    authHeader = match?.[1] ?? null;
+  } else {
+    for (const [key, value] of Object.entries(headers)) {
+      if (key.toLowerCase() === "authorization") {
+        authHeader = value;
+        break;
+      }
+    }
+  }
+  if (!authHeader) return null;
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  return match?.[1]?.trim() || null;
+}
 
 async function getAuditToken(env: AuditEnv): Promise<string | null> {
   if (cachedToken && Date.now() < cachedToken.expiresAt) return cachedToken.token;
@@ -100,8 +118,17 @@ export async function flushPending(): Promise<void> {
   await Promise.allSettled(pending.splice(0));
 }
 
-async function recordOperation(env: AuditEnv, record: AuditRecord): Promise<void> {
-  const token = await getAuditToken(env);
+function isAuditLogPath(path: string): boolean {
+  const normalized = path.replace(/^\/+/, "");
+  return normalized === "activityLogs" || normalized.startsWith("activityLogs/");
+}
+
+async function recordOperation(
+  env: AuditEnv,
+  record: AuditRecord,
+  callerToken: string | null,
+): Promise<void> {
+  const token = callerToken || (await getAuditToken(env));
   if (!token) return;
 
   const url = `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/activityLogs`;
@@ -135,8 +162,9 @@ async function recordOperation(env: AuditEnv, record: AuditRecord): Promise<void
 }
 
 /**
- * Perform a Firestore REST call with non-blocking success/failure auditing.
- * Awaits nothing extra — audit writes are deferred and flushed via waitUntil.
+ * Perform a Firestore REST call with non-blocking error-only auditing.
+ * Routine successful reads/writes and expected GET 404 misses do not write
+ * audit documents, avoiding write amplification while preserving failure logs.
  */
 export async function auditedFetch(
   env: AuditEnv,
@@ -146,28 +174,44 @@ export async function auditedFetch(
   init?: RequestInit,
 ): Promise<Response> {
   const started = Date.now();
+  const callerToken = extractBearerToken(init?.headers);
+  const skipAudit = isAuditLogPath(path);
+
   try {
     const res = await fetch(url, init);
-    deferAudit(
-      recordOperation(env, {
-        method,
-        path,
-        outcome: res.ok ? "success" : "failed",
-        status: res.status,
-        latencyMs: Date.now() - started,
-      }),
-    );
+    const isExpectedMiss = method.toUpperCase() === "GET" && res.status === 404;
+    if (!skipAudit && !res.ok && !isExpectedMiss) {
+      deferAudit(
+        recordOperation(
+          env,
+          {
+            method,
+            path,
+            outcome: "failed",
+            status: res.status,
+            latencyMs: Date.now() - started,
+          },
+          callerToken,
+        ),
+      );
+    }
     return res;
   } catch (err) {
-    deferAudit(
-      recordOperation(env, {
-        method,
-        path,
-        outcome: "failed",
-        error: err instanceof Error ? err.message : "Network error",
-        latencyMs: Date.now() - started,
-      }),
-    );
+    if (!skipAudit) {
+      deferAudit(
+        recordOperation(
+          env,
+          {
+            method,
+            path,
+            outcome: "failed",
+            error: err instanceof Error ? err.message : "Network error",
+            latencyMs: Date.now() - started,
+          },
+          callerToken,
+        ),
+      );
+    }
     throw err;
   }
 }

@@ -15,7 +15,7 @@ import {
   doc,
   getDoc,
 } from "firebase/firestore";
-import { Html5Qrcode } from "html5-qrcode";
+import type { Html5Qrcode as Html5QrcodeType } from "html5-qrcode";
 import { toast } from "sonner";
 
 interface CheckInModalProps {
@@ -44,7 +44,7 @@ export default function CheckInModal({
   onUndoCheckIn,
 }: CheckInModalProps) {
   const [scanMode, setScanMode] = useState(false);
-  const scannerRef = useRef<Html5Qrcode | null>(null);
+  const scannerRef = useRef<Html5QrcodeType | null>(null);
   const activeEventRef = useRef<any>(null);
   useEffect(() => {
     activeEventRef.current = activeEvent;
@@ -103,29 +103,40 @@ export default function CheckInModal({
       return;
     }
 
-    const scanner = new Html5Qrcode("qr-reader");
-    scannerRef.current = scanner;
+    let cancelled = false;
+    let activeScanner: Html5QrcodeType | null = null;
 
-    scanner
-      .start(
-        { facingMode: "environment" },
-        { fps: 10, qrbox: { width: 250, height: 250 } },
-        async (decodedText) => {
-          await scanner.stop().catch(() => {});
-          scannerRef.current = null;
-          await handleScanResult.current?.(decodedText, {});
-          setScanMode(false);
-        },
-        () => {},
-      )
-      .catch((err) => {
+    void (async () => {
+      try {
+        const { Html5Qrcode } = await import("html5-qrcode");
+        if (cancelled) return;
+
+        const scanner = new Html5Qrcode("qr-reader");
+        activeScanner = scanner;
+        scannerRef.current = scanner;
+
+        await scanner.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 250, height: 250 } },
+          async (decodedText) => {
+            await scanner.stop().catch(() => {});
+            scannerRef.current = null;
+            await handleScanResult.current?.(decodedText, {});
+            setScanMode(false);
+          },
+          () => {},
+        );
+      } catch (err) {
+        if (cancelled) return;
         console.error("QR scanner start failed:", err);
         toast.error("Camera access failed. Check permissions.");
         setScanMode(false);
-      });
+      }
+    })();
 
     return () => {
-      scanner.stop().catch(() => {});
+      cancelled = true;
+      activeScanner?.stop().catch(() => {});
       scannerRef.current = null;
     };
   }, [isOpen, scanMode]);

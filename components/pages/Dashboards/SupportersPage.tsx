@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { sendCommsEmail } from "@/lib/commsService";
 import {
@@ -195,6 +195,7 @@ export default function SupportersPage() {
   }, [supports]);
 
   const [resolvedSupporters, setResolvedSupporters] = useState<AggregatedSupporter[]>([]);
+  const profileCacheRef = useRef<Map<string, Profile | null>>(new Map());
 
   useEffect(() => {
     if (aggregatedSupporters.length === 0) {
@@ -202,19 +203,31 @@ export default function SupportersPage() {
       return;
     }
 
+    let active = true;
     const enrich = async () => {
       const enriched = await Promise.all(
         aggregatedSupporters.map(async (supporter) => {
-          if (supporter.originalSupporterId === "anonymous") {
+          const profileId = supporter.originalSupporterId;
+          if (!profileId || profileId === "anonymous") {
             return supporter;
           }
 
+          if (profileCacheRef.current.has(profileId)) {
+            const cached = profileCacheRef.current.get(profileId);
+            if (!cached) return supporter;
+            return {
+              ...supporter,
+              email: cached.email || supporter.email,
+              displayName: cached.displayName || supporter.displayName,
+              photoURL: cached.photoURL || supporter.photoURL,
+            };
+          }
+
           try {
-            const profileDoc = await getDoc(
-              doc(db, "profiles", supporter.originalSupporterId),
-            );
+            const profileDoc = await getDoc(doc(db, "profiles", profileId));
             if (profileDoc.exists()) {
               const profile = profileDoc.data() as Profile;
+              profileCacheRef.current.set(profileId, profile);
               return {
                 ...supporter,
                 email: profile.email || supporter.email,
@@ -222,16 +235,20 @@ export default function SupportersPage() {
                 photoURL: profile.photoURL || supporter.photoURL,
               };
             }
+            profileCacheRef.current.set(profileId, null);
           } catch (error) {
             console.error("Error fetching profile:", error);
           }
           return supporter;
         }),
       );
-      setResolvedSupporters(enriched);
+      if (active) setResolvedSupporters(enriched);
     };
 
-    enrich();
+    void enrich();
+    return () => {
+      active = false;
+    };
   }, [aggregatedSupporters]);
 
   const filteredSupporters = useMemo(() => {

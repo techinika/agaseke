@@ -10,8 +10,7 @@ import {
   Loader2,
   MessageCircle,
 } from "lucide-react";
-import { db } from "@/db/firebase";
-import { collection, getDocs } from "firebase/firestore";
+import { fetchCachedCurrencies } from "@/lib/referenceCache";
 import { getCurrencySymbol } from "@/types/currency";
 import { isPayoutCurrency } from "@/lib/payouts/currency";
 
@@ -28,11 +27,11 @@ export default function PayoutPolicy() {
   useEffect(() => {
     const fetch = async () => {
       try {
-        const snap = await getDocs(collection(db, "currencies"));
-        const list = snap.docs.map((d) => ({
-          code: d.data().code,
-          name: d.data().name,
-          payoutThreshold: d.data().payoutThreshold || 0,
+        const rows = await fetchCachedCurrencies();
+        const list = rows.map((d) => ({
+          code: String(d.code || ""),
+          name: String(d.name || ""),
+          payoutThreshold: Number(d.payoutThreshold || 0),
         }));
         setCurrencies(list);
       } catch {

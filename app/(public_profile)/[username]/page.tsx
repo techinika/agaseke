@@ -115,6 +115,19 @@ async function getPublicProfileData(username: string) {
         adminDb
           .collection("supportedCreators")
           .where("creatorId", "in", ownerIds)
+          .select(
+            "supporterId",
+            "userId",
+            "buyerId",
+            "uid",
+            "supporterEmail",
+            "userEmail",
+            "buyerEmail",
+            "email",
+            "supporterPhoneNumber",
+            "phone",
+            "phoneNumber",
+          )
           .get(),
       null,
     ),
@@ -123,6 +136,20 @@ async function getPublicProfileData(username: string) {
         adminDb
           .collection("communitySubscriptions")
           .where("creatorHandle", "==", handle)
+          .select(
+            "status",
+            "supporterId",
+            "userId",
+            "buyerId",
+            "uid",
+            "supporterEmail",
+            "userEmail",
+            "buyerEmail",
+            "email",
+            "supporterPhoneNumber",
+            "phone",
+            "phoneNumber",
+          )
           .get(),
       null,
     ),

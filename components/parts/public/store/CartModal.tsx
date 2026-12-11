@@ -55,6 +55,7 @@ export function CartModal({
                     <img
                       src={item.product.imageUrl}
                       alt={item.product.name}
+                      decoding="async"
                       className="w-full h-full object-cover"
                     />
                   ) : (

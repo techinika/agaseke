@@ -112,9 +112,18 @@ export function MediaAsset(props: ImgProps | VideoProps) {
     );
   }
 
-  const { alt, ...imgProps } = rest as ImgHTMLAttributes<HTMLImageElement>;
-  // eslint-disable-next-line @next/next/no-img-element
-  return <img src={src} alt={alt ?? ""} {...imgProps} />;
+  const { alt, loading, decoding, ...imgProps } =
+    rest as ImgHTMLAttributes<HTMLImageElement>;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={src}
+      alt={alt ?? ""}
+      loading={loading ?? "lazy"}
+      decoding={decoding ?? "async"}
+      {...imgProps}
+    />
+  );
 }
 
 type LinkProps = BaseProps &

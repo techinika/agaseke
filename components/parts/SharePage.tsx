@@ -14,7 +14,6 @@ import {
 import { toast } from "sonner";
 import { useAuth } from "@/auth/AuthContext";
 import { AgasekeLogo } from "@/components/brand/AgasekeLogo";
-import { toPng } from "html-to-image";
 
 const QRCodeCanvas = dynamic(() => import("qrcode.react").then((mod) => mod.QRCodeCanvas), { ssr: false });
 
@@ -119,6 +118,7 @@ export default function SharePageModal({ isOpen, onClose }: ShareModalProps) {
 
     setIsDownloading(true);
     try {
+      const { toPng } = await import("html-to-image");
       const dataUrl = await toPng(cardRef.current, {
         cacheBust: true,
         pixelRatio: 3,

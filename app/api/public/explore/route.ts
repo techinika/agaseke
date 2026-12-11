@@ -17,11 +17,16 @@ interface CachedCreatorSummary {
 }
 
 const CREATOR_CACHE_TTL_MS = 60_000;
+const POST_FEED_CACHE_TTL_MS = 30_000;
 let creatorCache: {
   expiresAt: number;
   list: CachedCreatorSummary[];
   byKey: Map<string, CachedCreatorSummary>;
 } | null = null;
+const postFeedCache = new Map<
+  string,
+  { expiresAt: number; docs: FirebaseFirestore.QueryDocumentSnapshot[] }
+>();
 
 function toIso(value: unknown): string | null {
   if (!value) return null;
@@ -192,7 +197,16 @@ function sortDocsByDateDesc(
 async function fetchPublicPostDocs(
   typeFilter: string,
 ): Promise<FirebaseFirestore.QueryDocumentSnapshot[]> {
-  if (typeFilter === "articles") {
+  const cacheKey = typeFilter === "articles" ? "articles" : "all";
+  const now = Date.now();
+  const cached = postFeedCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.docs;
+  }
+
+  let docs: FirebaseFirestore.QueryDocumentSnapshot[] | null = null;
+
+  if (cacheKey === "articles") {
     try {
       const snap = await adminDb
         .collection("creatorContent")
@@ -201,7 +215,7 @@ async function fetchPublicPostDocs(
         .orderBy("createdAt", "desc")
         .limit(300)
         .get();
-      return snap.docs;
+      docs = snap.docs;
     } catch {
       try {
         const fallbackArticles = await adminDb
@@ -210,29 +224,37 @@ async function fetchPublicPostDocs(
           .where("isPrivate", "==", false)
           .limit(300)
           .get();
-        return sortDocsByDateDesc(fallbackArticles.docs);
+        docs = sortDocsByDateDesc(fallbackArticles.docs);
       } catch {
         // Fall through to general public posts query
       }
     }
   }
 
-  try {
-    const snap = await adminDb
-      .collection("creatorContent")
-      .where("isPrivate", "==", false)
-      .orderBy("createdAt", "desc")
-      .limit(300)
-      .get();
-    return snap.docs;
-  } catch {
-    const fallbackSnap = await adminDb
-      .collection("creatorContent")
-      .where("isPrivate", "==", false)
-      .limit(300)
-      .get();
-    return sortDocsByDateDesc(fallbackSnap.docs);
+  if (!docs) {
+    try {
+      const snap = await adminDb
+        .collection("creatorContent")
+        .where("isPrivate", "==", false)
+        .orderBy("createdAt", "desc")
+        .limit(300)
+        .get();
+      docs = snap.docs;
+    } catch {
+      const fallbackSnap = await adminDb
+        .collection("creatorContent")
+        .where("isPrivate", "==", false)
+        .limit(300)
+        .get();
+      docs = sortDocsByDateDesc(fallbackSnap.docs);
+    }
   }
+
+  postFeedCache.set(cacheKey, {
+    expiresAt: Date.now() + POST_FEED_CACHE_TTL_MS,
+    docs,
+  });
+  return docs;
 }
 
 function serializeExplorePost(

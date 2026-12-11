@@ -73,6 +73,8 @@ export function ActiveGiveawayCard({
                   <img
                     src={partner.logo}
                     alt={partner.name}
+                    loading="lazy"
+                    decoding="async"
                     className="w-4 h-4 rounded-full object-cover"
                   />
                 )}

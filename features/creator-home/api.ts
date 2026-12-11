@@ -1,5 +1,6 @@
 import { db } from "@/db/firebase";
 import { collection, getDocs, limit, orderBy, query, where } from "firebase/firestore";
+import { fetchCachedCurrencies } from "@/lib/referenceCache";
 import { t } from "@/lib/i18n";
 import type { Creator } from "@/types/creator";
 import { resolveHistoricalCurrency } from "@/lib/money/historicalCurrency";
@@ -179,9 +180,9 @@ export function buildRecentTransactions(params: {
 }
 
 export async function fetchCreatorHomeData(creator: Creator): Promise<CreatorHomeData> {
-  const [creatorSnap, currenciesSnap, incomeSnap, txUidSnap] = await Promise.all([
+  const [creatorSnap, cachedCurrencies, incomeSnap, txUidSnap] = await Promise.all([
     getDocs(query(collection(db, "creators"), where("uid", "==", creator.uid))),
-    getDocs(collection(db, "currencies")).catch(() => null),
+    fetchCachedCurrencies().catch(() => null),
     creator.uid
       ? getDocs(query(collection(db, "creatorIncome"), where("creatorUid", "==", creator.uid))).catch(
           () => null,
@@ -202,8 +203,8 @@ export async function fetchCreatorHomeData(creator: Creator): Promise<CreatorHom
   const creatorDocId = creatorDoc?.id || creator.uid;
 
   const policies =
-    currenciesSnap?.docs.map(
-      (d) => d.data() as { code?: unknown; payoutThreshold?: unknown },
+    cachedCurrencies?.map(
+      (d) => d as { code?: unknown; payoutThreshold?: unknown },
     ) ?? [];
   const overview = buildPayoutOverview(creatorData, policies);
   const activeBalances = overview.perCurrencyBalances.filter(

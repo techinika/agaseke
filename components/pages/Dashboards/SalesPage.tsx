@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { TrendingUp, DollarSign, Package, Users } from "lucide-react";
 import { db } from "@/db/firebase";
 import {
@@ -82,6 +82,8 @@ export function SalesAnalytics({ embedded = false }: { embedded?: boolean }) {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [timeFilter, setTimeFilter] = useState<"all" | "week" | "month" | "year">("all");
+  const productsCacheRef = useRef<Record<string, ProductInfo>>({});
+  const profilesCacheRef = useRef<Record<string, ProfileInfo>>({});
 
   useEffect(() => {
     if (!creator?.handle) return;
@@ -93,6 +95,14 @@ export function SalesAnalytics({ embedded = false }: { embedded?: boolean }) {
       orderBy("createdAt", "desc"),
     );
 
+    const chunkIds = (ids: string[], size = 10) => {
+      const batches: string[][] = [];
+      for (let i = 0; i < ids.length; i += size) {
+        batches.push(ids.slice(i, i + size));
+      }
+      return batches;
+    };
+
     const unsubSales = onSnapshot(q, async (snapshot) => {
       const salesData = snapshot.docs.map((doc) => ({
         id: doc.id,
@@ -100,62 +110,70 @@ export function SalesAnalytics({ embedded = false }: { embedded?: boolean }) {
       })) as SaleRecord[];
       setSales(salesData);
 
-      const productIds = [
+      const missingProductIds = [
         ...new Set(salesData.map((sale) => sale.productId).filter(Boolean)),
-      ];
-      const buyerIds = [
-        ...new Set(salesData.map((sale) => sale.buyerId).filter(Boolean)),
-      ];
+      ].filter((id) => !productsCacheRef.current[id]);
 
-      if (productIds.length > 0) {
-        try {
-          const productsRef = collection(db, "storeProducts");
-          const batchSize = 10;
-          const productMap: Record<string, ProductInfo> = {};
+      const missingBuyerIds = [
+        ...new Set(
+          salesData
+            .map((sale) => sale.buyerId)
+            .filter((id) => Boolean(id) && id !== "anonymous"),
+        ),
+      ].filter((id) => !profilesCacheRef.current[id]);
 
-          for (let i = 0; i < productIds.length; i += batchSize) {
-            const batch = productIds.slice(i, i + batchSize);
-            const productsQuery = query(productsRef, where(documentId(), "in", batch));
-            const productsSnap = await getDocs(productsQuery);
-            productsSnap.docs.forEach((doc) => {
-              productMap[doc.id] = {
-                id: doc.id,
-                ...doc.data(),
-              } as ProductInfo;
-            });
-          }
-          setProducts(productMap);
-        } catch (error) {
-          console.error("Error fetching products:", error);
-        }
-      }
-
-      if (buyerIds.length > 0) {
-        try {
-          const profilesRef = collection(db, "profiles");
-          const batchSize = 10;
-          const profileMap: Record<string, ProfileInfo> = {};
-
-          for (let i = 0; i < buyerIds.length; i += batchSize) {
-            const batch = buyerIds
-              .slice(i, i + batchSize)
-              .filter((id) => id !== "anonymous");
-            if (batch.length === 0) continue;
-
-            const profilesQuery = query(profilesRef, where(documentId(), "in", batch));
-            const profilesSnap = await getDocs(profilesQuery);
-            profilesSnap.docs.forEach((doc) => {
-              profileMap[doc.id] = {
-                id: doc.id,
-                ...doc.data(),
-              } as ProfileInfo;
-            });
-          }
-          setProfiles(profileMap);
-        } catch (error) {
-          console.error("Error fetching profiles:", error);
-        }
-      }
+      await Promise.all([
+        missingProductIds.length > 0
+          ? (async () => {
+              try {
+                const productsRef = collection(db, "storeProducts");
+                const snaps = await Promise.all(
+                  chunkIds(missingProductIds, 10).map((batch) =>
+                    getDocs(query(productsRef, where(documentId(), "in", batch))),
+                  ),
+                );
+                const nextProducts = { ...productsCacheRef.current };
+                snaps.forEach((productsSnap) => {
+                  productsSnap.docs.forEach((doc) => {
+                    nextProducts[doc.id] = {
+                      id: doc.id,
+                      ...doc.data(),
+                    } as ProductInfo;
+                  });
+                });
+                productsCacheRef.current = nextProducts;
+                setProducts(nextProducts);
+              } catch (error) {
+                console.error("Error fetching products:", error);
+              }
+            })()
+          : Promise.resolve(),
+        missingBuyerIds.length > 0
+          ? (async () => {
+              try {
+                const profilesRef = collection(db, "profiles");
+                const snaps = await Promise.all(
+                  chunkIds(missingBuyerIds, 10).map((batch) =>
+                    getDocs(query(profilesRef, where(documentId(), "in", batch))),
+                  ),
+                );
+                const nextProfiles = { ...profilesCacheRef.current };
+                snaps.forEach((profilesSnap) => {
+                  profilesSnap.docs.forEach((doc) => {
+                    nextProfiles[doc.id] = {
+                      id: doc.id,
+                      ...doc.data(),
+                    } as ProfileInfo;
+                  });
+                });
+                profilesCacheRef.current = nextProfiles;
+                setProfiles(nextProfiles);
+              } catch (error) {
+                console.error("Error fetching profiles:", error);
+              }
+            })()
+          : Promise.resolve(),
+      ]);
 
       setLoading(false);
     });

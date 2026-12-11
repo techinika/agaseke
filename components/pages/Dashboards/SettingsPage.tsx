@@ -33,11 +33,13 @@ import {
   doc,
   onSnapshot,
   updateDoc,
-  collection,
-  getDocs,
-  query,
-  orderBy,
 } from "firebase/firestore";
+import {
+  fetchCachedCategories,
+  fetchCachedCountries,
+  fetchCachedCountryCurrencies,
+  fetchCachedCurrencies,
+} from "@/lib/referenceCache";
 import { Creator } from "@/types/creator";
 import { useAuth } from "@/auth/AuthContext";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -138,9 +140,8 @@ export default function CreatorSettings() {
   useEffect(() => {
     const fetchCategories = async () => {
       try {
-        const q = query(collection(db, "categories"), orderBy("createdAt", "desc"));
-        const snap = await getDocs(q);
-        setCategories(snap.docs.map((d) => d.data().name || "").filter(Boolean));
+        const list = await fetchCachedCategories();
+        setCategories(list.map((d) => String(d.name || "")).filter(Boolean));
       } catch (e) {
         console.error("Failed to fetch categories", e);
       }
@@ -151,14 +152,14 @@ export default function CreatorSettings() {
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const [countriesSnap, currenciesSnap, mappingsSnap] = await Promise.all([
-          getDocs(query(collection(db, "countries"), orderBy("name", "asc"))),
-          getDocs(query(collection(db, "currencies"), orderBy("code", "asc"))),
-          getDocs(query(collection(db, "countryCurrencies"))),
+        const [countriesList, currenciesList, mappingsList] = await Promise.all([
+          fetchCachedCountries(),
+          fetchCachedCurrencies(),
+          fetchCachedCountryCurrencies(),
         ]);
-        setCountries(countriesSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
-        setCurrencies(currenciesSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
-        setCountryCurrencies(mappingsSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
+        setCountries(countriesList);
+        setCurrencies(currenciesList);
+        setCountryCurrencies(mappingsList);
       } catch (e) {
         console.error("Failed to fetch countries/currencies", e);
       }

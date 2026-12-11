@@ -81,6 +81,8 @@ export function EndedGiveawayCard({
                         <img
                           src={winner.winnerPhoto}
                           alt={winner.winnerName}
+                          loading="lazy"
+                          decoding="async"
                           className="w-full h-full object-cover"
                         />
                       ) : (

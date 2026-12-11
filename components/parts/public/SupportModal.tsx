@@ -3,8 +3,9 @@
 
 import { useAuth } from "@/auth/AuthContext";
 import { sendCommsEmail } from "@/lib/commsService";
-import { doc, getDoc, getDocs, collection } from "firebase/firestore";
+import { doc, getDoc } from "firebase/firestore";
 import { db } from "@/db/firebase";
+import { fetchCachedCurrencies } from "@/lib/referenceCache";
 import { subscribeToTransactionByRef } from "@/lib/transactions";
 import { Heart, Loader, ShieldCheck, Smartphone, X } from "lucide-react";
 import Link from "next/link";
@@ -82,12 +83,11 @@ export function SupportModal({
           const currency = data.currency ? String(data.currency).toUpperCase() : "";
           if (currency) setSelectedCurrency(currency);
 
-          const currenciesSnap = await getDocs(collection(db, "currencies"));
+          const currenciesList = await fetchCachedCurrencies();
           const enabled: string[] = [];
           const mins: Record<string, number> = {};
-          currenciesSnap.docs.forEach((d) => {
-            const c = d.data() as any;
-            const code = String(c.code || d.id || "").toUpperCase();
+          currenciesList.forEach((c: any) => {
+            const code = String(c.code || c.id || "").toUpperCase();
             if (!code) return;
             if (c.enabled === false) return;
             enabled.push(code);

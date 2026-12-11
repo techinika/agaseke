@@ -71,6 +71,7 @@ export function ProductDetailModal({
               <img
                 src={product.imageUrl}
                 alt={product.name}
+                decoding="async"
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
               />

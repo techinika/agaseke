@@ -1,10 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { collection, getDocs, orderBy, query } from "firebase/firestore";
 import { toast } from "sonner";
 import { useAuth } from "@/auth/AuthContext";
-import { auth, db } from "@/db/firebase";
+import { auth } from "@/db/firebase";
+import {
+  fetchCachedCountries,
+  fetchCachedCountryCurrencies,
+  fetchCachedCurrencies,
+} from "@/lib/referenceCache";
 import { sendCommsEmail } from "@/lib/commsService";
 import { getClientAdminEmail } from "@/lib/comms/adminEmail";
 import { subscribeToLatestVerificationRequest } from "@/lib/payoutsService";
@@ -87,27 +91,23 @@ export function useVerification(): VerificationFlowProps {
     const loadReferences = async () => {
       setReferenceLoading(true);
       try {
-        const [countriesSnap, currenciesSnap, mappingsSnap] = await Promise.all([
-          getDocs(query(collection(db, "countries"), orderBy("name", "asc"))),
-          getDocs(query(collection(db, "currencies"), orderBy("code", "asc"))),
-          getDocs(query(collection(db, "countryCurrencies"))),
+        const [countriesList, currenciesList, mappingsList] = await Promise.all([
+          fetchCachedCountries(),
+          fetchCachedCurrencies(),
+          fetchCachedCountryCurrencies(),
         ]);
         if (!active) return;
         setCountries(
-          countriesSnap.docs.map((entry) => ({
-            id: entry.id,
-            ...(entry.data() as Omit<CountryOptionRecord, "id">),
-          })),
+          countriesList.map((entry) => entry as unknown as CountryOptionRecord),
         );
         setCurrencies(
-          currenciesSnap.docs.map((entry) => ({
-            id: entry.id,
-            ...(entry.data() as Omit<VerificationCurrencyOption, "id">),
-          })),
+          currenciesList.map(
+            (entry) => entry as unknown as VerificationCurrencyOption,
+          ),
         );
         setCountryCurrencies(
-          mappingsSnap.docs.map(
-            (entry) => entry.data() as VerificationCountryCurrencyMapping,
+          mappingsList.map(
+            (entry) => entry as unknown as VerificationCountryCurrencyMapping,
           ),
         );
       } catch (error) {

@@ -11,6 +11,7 @@ import {
   type Unsubscribe,
 } from "firebase/firestore";
 import { auth, db } from "@/db/firebase";
+import { fetchCachedCurrencies } from "@/lib/referenceCache";
 import { sendCommsEmail } from "@/lib/commsService";
 import { getClientAdminEmail } from "@/lib/comms/adminEmail";
 import {
@@ -62,9 +63,9 @@ export async function fetchPayoutOverview(creator: {
   }
 
   const creatorRef = doc(db, "creators", creator.handle);
-  const [snap, currenciesSnap, incomeSnap, txUidSnap, txHandleSnap] = await Promise.all([
+  const [snap, cachedCurrencies, incomeSnap, txUidSnap, txHandleSnap] = await Promise.all([
     getDoc(creatorRef),
-    getDocs(collection(db, "currencies")),
+    fetchCachedCurrencies(),
     creator.uid
       ? getDocs(query(collection(db, "creatorIncome"), where("creatorUid", "==", creator.uid))).catch(
           () => null,
@@ -82,8 +83,8 @@ export async function fetchPayoutOverview(creator: {
   if (!snap.exists()) return null;
 
   const data = snap.data() as Record<string, unknown>;
-  const policies = currenciesSnap.docs.map(
-    (currencyDoc) => currencyDoc.data() as { code?: unknown; payoutThreshold?: unknown },
+  const policies = cachedCurrencies.map(
+    (currencyDoc) => currencyDoc as { code?: unknown; payoutThreshold?: unknown },
   );
 
   const txMap = new Map<string, Record<string, unknown> & { id: string }>();

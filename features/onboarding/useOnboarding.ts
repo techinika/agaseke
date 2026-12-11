@@ -3,20 +3,19 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
-  collection,
   doc,
   getDoc,
-  getDocs,
-  orderBy,
-  query,
   serverTimestamp,
   setDoc,
   updateDoc,
-  type DocumentData,
-  type QueryDocumentSnapshot,
 } from "firebase/firestore";
 import { toast } from "sonner";
 import { auth, db } from "@/db/firebase";
+import {
+  fetchCachedCountries,
+  fetchCachedCountryCurrencies,
+  fetchCachedCurrencies,
+} from "@/lib/referenceCache";
 import { sendCommsEmail } from "@/lib/commsService";
 import { RESERVED_USERNAMES } from "./reservedUsernames";
 import type {
@@ -49,9 +48,6 @@ const emptyForm: OnboardingFormData = {
   },
 };
 
-function fromSnapshot<T>(snapshot: QueryDocumentSnapshot<DocumentData>): T {
-  return { id: snapshot.id, ...snapshot.data() } as unknown as T;
-}
 
 function clampStep(value: number): OnboardingStep {
   if (value <= 1) return 1;
@@ -74,7 +70,9 @@ export function useOnboarding(): OnboardingFlowProps {
   }));
   const [countries, setCountries] = useState<CountryOption[]>([]);
   const [currencies, setCurrencies] = useState<CurrencyOption[]>([]);
-  const [countryCurrencies, setCountryCurrencies] = useState<DocumentData[]>([]);
+  const [countryCurrencies, setCountryCurrencies] = useState<
+    Array<Record<string, unknown>>
+  >([]);
   const [availableCurrencies, setAvailableCurrencies] = useState<CurrencyOption[]>([]);
   const [locationDataError, setLocationDataError] = useState(false);
   const [locationLoading, setLocationLoading] = useState(true);
@@ -155,18 +153,18 @@ export function useOnboarding(): OnboardingFlowProps {
     const fetchData = async () => {
       setLocationLoading(true);
       try {
-        const [countriesSnap, currenciesSnap, mappingsSnap] = await Promise.all([
-          getDocs(query(collection(db, "countries"), orderBy("name", "asc"))),
-          getDocs(query(collection(db, "currencies"), orderBy("code", "asc"))),
-          getDocs(query(collection(db, "countryCurrencies"))),
+        const [countriesList, currenciesList, mappingsList] = await Promise.all([
+          fetchCachedCountries(),
+          fetchCachedCurrencies(),
+          fetchCachedCountryCurrencies(),
         ]);
         setCountries(
-          countriesSnap.docs.map((entry) => fromSnapshot<CountryOption>(entry)),
+          countriesList.map((entry) => entry as unknown as CountryOption),
         );
         setCurrencies(
-          currenciesSnap.docs.map((entry) => fromSnapshot<CurrencyOption>(entry)),
+          currenciesList.map((entry) => entry as unknown as CurrencyOption),
         );
-        setCountryCurrencies(mappingsSnap.docs.map((entry) => entry.data()));
+        setCountryCurrencies(mappingsList);
         setLocationDataError(false);
       } catch (error) {
         console.error("Failed to load countries/currencies:", error);

@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { sendCommsEmail } from "@/lib/commsService";
 import { auth, db } from "@/db/firebase";
@@ -42,14 +42,13 @@ import { Avatar } from "@/components/ui/Avatar";
 import { RankRow } from "@/components/parts/dashboard/RankRow";
 import { toast } from "sonner";
 import { logActivity } from "@/lib/logger";
-import {
-  normalizePayoutCurrency,
-  totalEarningsField,
-  type PayoutCurrency,
-} from "@/lib/payouts/currency";
-import { PAYMENT_RAIL_PROVIDER_LIST } from "@/lib/money";
-import { resolveHistoricalCurrency } from "@/lib/money/historicalCurrency";
-import { isSuccessfulTransactionStatus } from "@/lib/payouts/earningsBreakdown";
+import { totalEarningsField, type PayoutCurrency } from "@/lib/payouts/currency";
+import type {
+  AdminOverviewPayload,
+  OverviewCashflowPoint,
+  OverviewGrowthSeries,
+  OverviewTxBreakdownRow,
+} from "@/app/api/admin/overview/route";
 import {
   filterPendingVerificationQueue,
   normalizeVerificationRequest,
@@ -60,30 +59,22 @@ import { WorkerFirestoreDiagnosticsPanel } from "./WorkerFirestoreDiagnosticsPan
 import { formatCurrency } from "@/types/currency";
 import { cn } from "@/lib/cn";
 
-const TOP_EARNER_CURRENCIES = Array.from(
-  new Set(
-    PAYMENT_RAIL_PROVIDER_LIST.flatMap((provider) => provider.currencies)
-      .map((code) => normalizePayoutCurrency(code))
-      .filter((code): code is PayoutCurrency => code !== null),
-  ),
-);
-
-function toDateSafe(value: any): Date | null {
+function toDateSafe(value: unknown): Date | null {
   if (!value) return null;
-  if (typeof value?.toDate === "function") return value.toDate();
-  if (value instanceof Date) return value;
-  if (typeof value === "string" || typeof value === "number") {
-    const parsed = new Date(value);
-    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+  if (
+    typeof value === "object" &&
+    "toDate" in value &&
+    typeof (value as { toDate?: () => Date }).toDate === "function"
+  ) {
+    const d = (value as { toDate: () => Date }).toDate();
+    return Number.isNaN(d.getTime()) ? null : d;
   }
-  if (typeof value === "object" && typeof value.seconds === "number") {
-    return new Date(value.seconds * 1000);
+  if (typeof value === "string" || typeof value === "number") {
+    const d = new Date(value);
+    return Number.isNaN(d.getTime()) ? null : d;
   }
   return null;
-}
-
-function currencyCodeOf(raw: any): string {
-  return resolveHistoricalCurrency(raw) || "UNKNOWN";
 }
 
 function formatCurrencyTotals(totals: Record<string, number>, empty = "0"): string {
@@ -157,11 +148,10 @@ export default function AdminDashboard() {
   const [diagnosticsRefreshKey, setDiagnosticsRefreshKey] = useState(0);
 
   const [growthFilter, setGrowthFilter] = useState<"7d" | "weekly" | "monthly" | "annual">("7d");
-  const [rawProfiles, setRawProfiles] = useState<any[]>([]);
-  const [rawIncome, setRawIncome] = useState<any[]>([]);
-  const [rawPayouts, setRawPayouts] = useState<any[]>([]);
-  const [rawTransactions, setRawTransactions] = useState<any[]>([]);
-  const [dataLoadedAt, setDataLoadedAt] = useState<number>(0);
+  const [overview, setOverview] = useState<AdminOverviewPayload | null>(null);
+  const verificationDocCacheRef = useRef<
+    Map<string, { creatorData: Record<string, unknown> | null; profileData: Record<string, unknown> | null }>
+  >(new Map());
 
   const [modal, setModal] = useState<{
     type: "approve" | "reject";
@@ -169,183 +159,44 @@ export default function AdminDashboard() {
     category: "withdrawal";
   } | null>(null);
 
-  const availableCurrencies = useMemo(() => {
-    const set = new Set<string>(["RWF"]);
-    rawIncome.forEach((inc) => set.add(currencyCodeOf(inc)));
-    rawPayouts.forEach((p) => set.add(currencyCodeOf(p)));
-    rawTransactions.forEach((tx) => set.add(currencyCodeOf(tx)));
-    return Array.from(set).sort((a, b) => (a === "RWF" ? -1 : b === "RWF" ? 1 : a.localeCompare(b)));
-  }, [rawIncome, rawPayouts, rawTransactions]);
+  const availableCurrencies = useMemo(
+    () => overview?.availableCurrencies ?? ["RWF"],
+    [overview],
+  );
 
   const activeCurrency = availableCurrencies.includes(selectedCurrency)
     ? selectedCurrency
     : availableCurrencies[0] || "RWF";
 
-  const userGrowthData = useMemo(() => {
-    const now = new Date();
-    const labels: string[] = [];
-    const current: number[] = [];
-    const previous: number[] = [];
+  const userGrowthData: OverviewGrowthSeries = useMemo(
+    () =>
+      overview?.growthSeries?.[growthFilter] ?? {
+        labels: [],
+        current: [],
+        previous: [],
+      },
+    [growthFilter, overview],
+  );
 
-    const countInRange = (start: Date, end: Date) =>
-      rawProfiles.filter((p) => {
-        const created = toDateSafe(p.createdAt);
-        return created ? created >= start && created < end : false;
-      }).length;
+  const monthlyData: OverviewCashflowPoint[] = useMemo(
+    () => overview?.cashflowByCurrency?.[activeCurrency]?.[timeframeFilter] ?? [],
+    [timeframeFilter, overview, activeCurrency],
+  );
 
-    if (growthFilter === "7d") {
-      for (let i = 6; i >= 0; i--) {
-        const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
-        const dayEnd = new Date(dayStart.getFullYear(), dayStart.getMonth(), dayStart.getDate() + 1);
-        const prevStart = new Date(dayStart.getFullYear(), dayStart.getMonth(), dayStart.getDate() - 7);
-        const prevEnd = new Date(prevStart.getFullYear(), prevStart.getMonth(), prevStart.getDate() + 1);
-        labels.push(dayStart.toLocaleDateString("en-US", { weekday: "short" }));
-        current.push(countInRange(dayStart, dayEnd));
-        previous.push(countInRange(prevStart, prevEnd));
-      }
-    } else if (growthFilter === "weekly") {
-      for (let i = 7; i >= 0; i--) {
-        const weekEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1 - i * 7);
-        const weekStart = new Date(weekEnd.getTime() - 7 * 86_400_000);
-        const prevEnd = new Date(weekStart);
-        const prevStart = new Date(weekStart.getTime() - 7 * 86_400_000);
-        labels.push(
-          weekStart.toLocaleDateString("en-GB", { day: "numeric", month: "short" }),
-        );
-        current.push(countInRange(weekStart, weekEnd));
-        previous.push(countInRange(prevStart, prevEnd));
-      }
-    } else if (growthFilter === "monthly") {
-      const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-      const currentMonth = now.getMonth();
-      for (let i = 11; i >= 0; i--) {
-        const monthIndex = (currentMonth - i + 12) % 12;
-        const yearOffset = currentMonth - i < 0 ? -1 : 0;
-        const year = now.getFullYear() + yearOffset;
-        const monthStart = new Date(year, monthIndex, 1);
-        const monthEnd = new Date(year, monthIndex + 1, 1);
-        const prevMonthStart = new Date(year - 1, monthIndex, 1);
-        const prevMonthEnd = new Date(year - 1, monthIndex + 1, 1);
-        labels.push(months[monthIndex]);
-        current.push(countInRange(monthStart, monthEnd));
-        previous.push(countInRange(prevMonthStart, prevMonthEnd));
-      }
-    } else {
-      for (let i = 4; i >= 0; i--) {
-        const year = now.getFullYear() - i;
-        const yearStart = new Date(year, 0, 1);
-        const yearEnd = new Date(year + 1, 0, 1);
-        const prevStart = new Date(year - 1, 0, 1);
-        labels.push(String(year));
-        current.push(countInRange(yearStart, yearEnd));
-        previous.push(countInRange(prevStart, yearStart));
-      }
-    }
-
-    return { labels, current, previous };
-  }, [growthFilter, rawProfiles]);
-
-  const monthlyData = useMemo(() => {
-    const scopedIncome = rawIncome.filter((inc) => currencyCodeOf(inc) === activeCurrency);
-    const scopedPayouts = rawPayouts.filter((p) => currencyCodeOf(p) === activeCurrency);
-    const now = new Date();
-    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    const result: { label: string; income: number; payouts: number }[] = [];
-
-    const sumInRange = (items: any[], start: Date, end: Date) =>
-      items.reduce((sum, item) => {
-        const d = toDateSafe(item.createdAt);
-        return d && d >= start && d < end ? sum + (Number(item.amount) || 0) : sum;
-      }, 0);
-
-    if (timeframeFilter === "day") {
-      for (let i = 6; i >= 0; i--) {
-        const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
-        const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1);
-        result.push({
-          label: start.toLocaleDateString("en-GB", { day: "numeric", month: "short" }),
-          income: sumInRange(scopedIncome, start, end),
-          payouts: sumInRange(scopedPayouts, start, end),
-        });
-      }
-    } else if (timeframeFilter === "week") {
-      for (let i = 5; i >= 0; i--) {
-        const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1 - i * 7);
-        const start = new Date(end.getTime() - 7 * 86_400_000);
-        result.push({
-          label: start.toLocaleDateString("en-GB", { day: "numeric", month: "short" }),
-          income: sumInRange(scopedIncome, start, end),
-          payouts: sumInRange(scopedPayouts, start, end),
-        });
-      }
-    } else if (timeframeFilter === "month") {
-      const currentMonth = now.getMonth();
-      for (let i = 5; i >= 0; i--) {
-        const monthIndex = (currentMonth - i + 12) % 12;
-        const yearOffset = currentMonth - i < 0 ? -1 : 0;
-        const year = now.getFullYear() + yearOffset;
-        const start = new Date(year, monthIndex, 1);
-        const end = new Date(year, monthIndex + 1, 1);
-        result.push({
-          label: months[monthIndex],
-          income: sumInRange(scopedIncome, start, end),
-          payouts: sumInRange(scopedPayouts, start, end),
-        });
-      }
-    } else {
-      for (let i = 3; i >= 0; i--) {
-        const year = now.getFullYear() - i;
-        const start = new Date(year, 0, 1);
-        const end = new Date(year + 1, 0, 1);
-        result.push({
-          label: String(year),
-          income: sumInRange(scopedIncome, start, end),
-          payouts: sumInRange(scopedPayouts, start, end),
-        });
-      }
-    }
-
-    return result;
-  }, [timeframeFilter, rawIncome, rawPayouts, activeCurrency]);
-
-  const txBreakdown = useMemo(() => {
-    const windowMs =
-      timeframeFilter === "day"
-        ? 7 * 86_400_000
-        : timeframeFilter === "week"
-          ? 35 * 86_400_000
-          : timeframeFilter === "month"
-            ? 180 * 86_400_000
-            : 3 * 365 * 86_400_000;
-
-    const breakdown: Record<
-      "support" | "store" | "booking" | "gathering" | "community",
-      { successful: number; failed: number; pending: number; count: number }
-    > = {
-      support: { successful: 0, failed: 0, pending: 0, count: 0 },
-      community: { successful: 0, failed: 0, pending: 0, count: 0 },
-      store: { successful: 0, failed: 0, pending: 0, count: 0 },
-      booking: { successful: 0, failed: 0, pending: 0, count: 0 },
-      gathering: { successful: 0, failed: 0, pending: 0, count: 0 },
-    };
-
-    rawTransactions.forEach((tx) => {
-      if (currencyCodeOf(tx) !== activeCurrency) return;
-      const rawType = String(tx.type || "support");
-      if (!(rawType in breakdown)) return;
-      const d = toDateSafe(tx.createdAt);
-      if (d && dataLoadedAt > 0 && dataLoadedAt - d.getTime() > windowMs) return;
-
-      const amt = Number(tx.amount) || 0;
-      const row = breakdown[rawType as keyof typeof breakdown];
-      row.count += 1;
-      if (tx.status === "successful" || tx.status === "success") row.successful += amt;
-      else if (tx.status === "failed") row.failed += amt;
-      else if (tx.status === "pending") row.pending += amt;
-    });
-
-    return breakdown;
-  }, [timeframeFilter, rawTransactions, activeCurrency, dataLoadedAt]);
+  const txBreakdown: Record<
+    "support" | "store" | "booking" | "gathering" | "community",
+    OverviewTxBreakdownRow
+  > = useMemo(
+    () =>
+      overview?.txBreakdownByCurrency?.[activeCurrency]?.[timeframeFilter] ?? {
+        support: { successful: 0, failed: 0, pending: 0, count: 0 },
+        community: { successful: 0, failed: 0, pending: 0, count: 0 },
+        store: { successful: 0, failed: 0, pending: 0, count: 0 },
+        booking: { successful: 0, failed: 0, pending: 0, count: 0 },
+        gathering: { successful: 0, failed: 0, pending: 0, count: 0 },
+      },
+    [timeframeFilter, overview, activeCurrency],
+  );
 
   const fetchData = useCallback(async (isManual = false) => {
     if (isManual) {
@@ -355,166 +206,37 @@ export default function AdminDashboard() {
     }
 
     try {
-      const [
-        incomeSnap,
-        profilesSnap,
-        creatorsSnap,
-        supportsSnap,
-        productsSnap,
-        giveawaysSnap,
-        ordersSnap,
-        payoutsSnap,
-        transactionsSnap,
-        viewsSnap,
-      ] = await Promise.all([
-        getDocs(collection(db, "platformIncome")),
-        getDocs(collection(db, "profiles")),
-        getDocs(collection(db, "creators")),
-        getDocs(collection(db, "supportedCreators")),
-        getDocs(collection(db, "storeProducts")),
-        getDocs(collection(db, "giveaways")),
-        getDocs(collection(db, "storeOrders")),
-        getDocs(collection(db, "payouts")),
-        getDocs(collection(db, "transactions")),
-        getDocs(query(collection(db, "creators"), orderBy("views", "desc"), limit(5))),
-      ]);
-
-      const incomeDocs = incomeSnap.docs.map((d) => d.data());
-      const incomeByCurrency: Record<string, number> = {};
-      incomeDocs.forEach((data) => {
-        const code = currencyCodeOf(data);
-        incomeByCurrency[code] = (incomeByCurrency[code] || 0) + (Number(data.amount) || 0);
-      });
-
-      const allProfiles = profilesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      const nowMs = Date.now();
-      const thirtyDaysMs = 30 * 86_400_000;
-      let newProfiles30d = 0;
-      let prevProfiles30d = 0;
-      allProfiles.forEach((p: any) => {
-        const d = toDateSafe(p.createdAt);
-        if (!d) return;
-        const age = nowMs - d.getTime();
-        if (age >= 0 && age <= thirtyDaysMs) newProfiles30d += 1;
-        else if (age > thirtyDaysMs && age <= 2 * thirtyDaysMs) prevProfiles30d += 1;
-      });
-
-      let totalViews = 0;
-      const pendingByCurrency: Record<string, number> = {};
-      creatorsSnap.forEach((cDoc) => {
-        const data = cDoc.data();
-        totalViews += Number(data.views) || 0;
-        const rwfPending = Number(data.pendingPayout) || 0;
-        if (rwfPending > 0) {
-          pendingByCurrency.RWF = (pendingByCurrency.RWF || 0) + rwfPending;
-        }
-        for (const [key, value] of Object.entries(data)) {
-          const match = key.match(/^pendingPayout([A-Z]{3})$/);
-          if (!match) continue;
-          const amount = Number(value) || 0;
-          if (amount > 0) {
-            pendingByCurrency[match[1]] = (pendingByCurrency[match[1]] || 0) + amount;
-          }
-        }
-      });
-
-      const allPayouts = payoutsSnap.docs.map((d) => d.data());
-      const payoutsByCurrency: Record<string, number> = {};
-      allPayouts.forEach((data) => {
-        const code = currencyCodeOf(data);
-        payoutsByCurrency[code] = (payoutsByCurrency[code] || 0) + (Number(data.amount) || 0);
-      });
-
-      const allTransactions = transactionsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      const transactionsByCurrency: Record<string, number> = {};
-      const countsByCurrency: Record<string, number> = {};
-      let successfulCount = 0;
-      let failedCount = 0;
-      let pendingCount = 0;
-
-      allTransactions.forEach((tx: any) => {
-        if (isSuccessfulTransactionStatus(tx.status)) {
-          const code = currencyCodeOf(tx);
-          transactionsByCurrency[code] =
-            (transactionsByCurrency[code] || 0) + (Number(tx.amount) || 0);
-          countsByCurrency[code] = (countsByCurrency[code] || 0) + 1;
-          successfulCount += 1;
-        } else if (tx.status === "failed") {
-          failedCount += 1;
-        } else if (tx.status === "pending") {
-          pendingCount += 1;
-        }
-      });
-
-      const avgByCurrency: Record<string, number> = {};
-      for (const [code, sum] of Object.entries(transactionsByCurrency)) {
-        const count = countsByCurrency[code] || 1;
-        avgByCurrency[code] = Math.round(sum / count);
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) {
+        throw new Error("Admin authentication required");
       }
 
-      const earnerGroups = (
-        await Promise.all(
-          TOP_EARNER_CURRENCIES.map(async (currency) => {
-            const field = totalEarningsField(currency);
-            try {
-              const snap = await getDocs(
-                query(collection(db, "creators"), orderBy(field, "desc"), limit(5)),
-              );
-              return {
-                currency,
-                earners: snap.docs
-                  .map((d: any) => ({ id: d.id, ...d.data() }))
-                  .filter((earner: any) => Number(earner[field] ?? 0) > 0),
-              };
-            } catch {
-              return { currency, earners: [] as any[] };
-            }
-          }),
-        )
-      ).filter((group) => group.earners.length > 0);
+      const [overviewRes, fxRes] = await Promise.all([
+        fetch(`/api/admin/overview${isManual ? "?refresh=1" : ""}`, {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: "no-store",
+        }),
+        fetch("/api/admin/fx/health", {
+          headers: { Authorization: `Bearer ${token}` },
+        }).catch(() => null),
+      ]);
 
+      if (!overviewRes.ok) {
+        throw new Error(`Failed to fetch admin overview (HTTP ${overviewRes.status})`);
+      }
+
+      const payload = (await overviewRes.json()) as AdminOverviewPayload;
       setLoadError(false);
-      setDataLoadedAt(nowMs);
-      setRawProfiles(allProfiles);
-      setRawIncome(incomeDocs);
-      setRawPayouts(allPayouts);
-      setRawTransactions(allTransactions);
-      setTopEarnerGroups(earnerGroups);
-      setTopViewed(viewsSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      setOverview(payload);
+      setTopEarnerGroups(payload.topEarnerGroups ?? []);
+      setTopViewed(payload.topViewed ?? []);
+      setStats(payload.stats);
 
-      setStats({
-        incomeByCurrency,
-        payoutsByCurrency,
-        pendingByCurrency,
-        transactionsByCurrency,
-        avgByCurrency,
-        profileCount: profilesSnap.size,
-        creatorCount: creatorsSnap.size,
-        totalViews,
-        totalSupports: supportsSnap.size,
-        totalProducts: productsSnap.size,
-        totalGiveaways: giveawaysSnap.size,
-        totalOrders: ordersSnap.size,
-        newProfiles30d,
-        prevProfiles30d,
-        successfulTransactionCount: successfulCount,
-        failedTransactionCount: failedCount,
-        pendingTransactionCount: pendingCount,
-      });
-
-      try {
-        if (auth.currentUser) {
-          const token = await auth.currentUser.getIdToken();
-          const res = await fetch("/api/admin/fx/health", {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          if (res.ok) {
-            setFxHealth(await res.json());
-          } else {
-            setFxHealth({ ok: false, status: "error", message: `HTTP ${res.status}` });
-          }
-        }
-      } catch {
+      if (fxRes && fxRes.ok) {
+        setFxHealth(await fxRes.json());
+      } else if (fxRes) {
+        setFxHealth({ ok: false, status: "error", message: `HTTP ${fxRes.status}` });
+      } else {
         setFxHealth({ ok: false, status: "error", message: "Failed to load FX health" });
       }
     } catch (error) {
@@ -543,27 +265,43 @@ export default function AdminDashboard() {
       Promise.all(
         snap.docs.map(async (d) => {
           const data = d.data() as Record<string, unknown>;
+          const cacheKey =
+            typeof data.uid === "string" && data.uid
+              ? `uid:${data.uid}`
+              : typeof data.creatorHandle === "string" && data.creatorHandle
+                ? `handle:${data.creatorHandle}`
+                : "";
+
           let creatorData: Record<string, unknown> | null = null;
           let profileData: Record<string, unknown> | null = null;
 
-          if (typeof data.uid === "string" && data.uid) {
-            const [creatorSnap, profileSnap] = await Promise.all([
-              getDocs(
-                query(collection(db, "creators"), where("uid", "==", data.uid), limit(1)),
-              ),
-              getDoc(doc(db, "profiles", data.uid)),
-            ]);
-            if (!creatorSnap.empty) {
-              const c = creatorSnap.docs[0];
-              creatorData = { id: c.id, ...(c.data() as Record<string, unknown>) };
+          const cached = cacheKey ? verificationDocCacheRef.current.get(cacheKey) : undefined;
+          if (cached) {
+            creatorData = cached.creatorData;
+            profileData = cached.profileData;
+          } else {
+            if (typeof data.uid === "string" && data.uid) {
+              const [creatorSnap, profileSnap] = await Promise.all([
+                getDocs(
+                  query(collection(db, "creators"), where("uid", "==", data.uid), limit(1)),
+                ),
+                getDoc(doc(db, "profiles", data.uid)),
+              ]);
+              if (!creatorSnap.empty) {
+                const c = creatorSnap.docs[0];
+                creatorData = { id: c.id, ...(c.data() as Record<string, unknown>) };
+              }
+              if (profileSnap.exists()) {
+                profileData = profileSnap.data() as Record<string, unknown>;
+              }
+            } else if (typeof data.creatorHandle === "string" && data.creatorHandle) {
+              const cSnap = await getDoc(doc(db, "creators", data.creatorHandle));
+              if (cSnap.exists()) {
+                creatorData = { id: cSnap.id, ...(cSnap.data() as Record<string, unknown>) };
+              }
             }
-            if (profileSnap.exists()) {
-              profileData = profileSnap.data() as Record<string, unknown>;
-            }
-          } else if (typeof data.creatorHandle === "string" && data.creatorHandle) {
-            const cSnap = await getDoc(doc(db, "creators", data.creatorHandle));
-            if (cSnap.exists()) {
-              creatorData = { id: cSnap.id, ...(cSnap.data() as Record<string, unknown>) };
+            if (cacheKey) {
+              verificationDocCacheRef.current.set(cacheKey, { creatorData, profileData });
             }
           }
 

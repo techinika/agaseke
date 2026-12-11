@@ -2,13 +2,13 @@ import {
   collection,
   doc,
   getDoc,
-  getDocs,
   onSnapshot,
   query,
   where,
 } from "firebase/firestore";
 import type { User } from "firebase/auth";
 import { db } from "@/db/firebase";
+import { fetchCachedCurrencies } from "@/lib/referenceCache";
 import {
   getUserTransactions,
   initiateCardPayment,
@@ -36,11 +36,11 @@ export async function fetchSupportConfig(handle: string): Promise<SupportConfig>
     let minAmount: unknown;
 
     try {
-      const currencies = await getDocs(collection(db, "currencies"));
-      const match = currencies.docs.find(
-        (item) => (item.data().code as string) === currency,
+      const currencies = await fetchCachedCurrencies();
+      const match = currencies.find(
+        (item) => (item.code as string) === currency,
       );
-      minAmount = match?.data().minSupportAmount;
+      minAmount = match?.minSupportAmount;
     } catch {
       // The creator currency is enough to pick a safe fallback.
     }

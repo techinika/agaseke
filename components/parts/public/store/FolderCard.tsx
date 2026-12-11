@@ -44,6 +44,8 @@ export function FolderCard({
           <img
             src={folder.imageUrl}
             alt={folder.name}
+            loading="lazy"
+            decoding="async"
             className="w-full h-full object-cover"
           />
         ) : (
