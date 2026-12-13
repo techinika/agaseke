@@ -51,10 +51,10 @@ export async function requireAuth(request: Request): Promise<AuthUser | NextResp
   return user;
 }
 
-/** Rejects only if a token IS present but INVALID. Missing token → returns null (anonymous). */
+/** Rejects only if an Authorization header IS present but INVALID. Missing header -> returns null (anonymous). */
 export async function optionalAuth(request: Request): Promise<AuthUser | null | NextResponse> {
-  const token = await extractToken(request);
-  if (!token) return null;
+  const authHeader = request.headers.get("authorization");
+  if (!authHeader || !authHeader.trim()) return null;
 
   const user = await verifyAuthToken(request);
   if (!user) return unauthorized();

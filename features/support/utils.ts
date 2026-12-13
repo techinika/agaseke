@@ -208,6 +208,7 @@ export function transactionFromSnapshot(
     amount: typeof data.amount === "number" ? data.amount : Number(data.amount),
     currency: typeof data.currency === "string" ? data.currency : undefined,
     type: typeof data.type === "string" ? data.type : undefined,
+    ...(typeof data.anonymous === "boolean" ? { anonymous: data.anonymous } : {}),
   };
 }
 

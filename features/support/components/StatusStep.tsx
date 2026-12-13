@@ -14,6 +14,7 @@ export interface StatusStepProps {
   currency: string;
   reference: string | null;
   method: SupportMethod;
+  isAnonymous?: boolean;
   waitingLong: boolean;
   error?: string | null;
   cardRedirectUrl?: string | null;
@@ -53,6 +54,7 @@ export function StatusStep({
   currency,
   reference,
   method,
+  isAnonymous = false,
   waitingLong,
   error,
   cardRedirectUrl,
@@ -70,7 +72,10 @@ export function StatusStep({
         <StatusScreen
           status="success"
           name={creatorName}
-          description={t("support.status.success.body", { name: creatorName })}
+          description={t(
+            isAnonymous ? "support.status.success.bodyAnonymous" : "support.status.success.body",
+            { name: creatorName },
+          )}
           reference={reference ?? undefined}
           primaryAction={{
             label: t("support.status.shareCreator", { name: creatorName }),

@@ -58,11 +58,15 @@ export interface PayStepProps {
   phone: string;
   error?: string | null;
   isLoggedIn: boolean;
+  anonymous?: boolean;
+  signingIn?: boolean;
   userName?: string | null;
   userPhotoURL?: string | null;
   perks: PerkId[];
   onMethod: (method: SupportMethod, network?: MobileNetwork) => void;
   onPhone: (value: string) => void;
+  onAnonymousChange?: (anonymous: boolean) => void;
+  onSignIn?: () => void;
   onBack: () => void;
 }
 
@@ -77,11 +81,15 @@ export function PayStep({
   phone,
   error,
   isLoggedIn,
+  anonymous = false,
+  signingIn = false,
   userName,
   userPhotoURL,
   perks,
   onMethod,
   onPhone,
+  onAnonymousChange,
+  onSignIn,
   onBack,
 }: PayStepProps) {
   const selectedId = method === "card" ? "card" : network.toLowerCase();
@@ -99,17 +107,50 @@ export function PayStep({
       </Button>
 
       {isLoggedIn ? (
-        <div className="flex items-center gap-3 rounded-control border border-line bg-surface-raised p-3">
-          <Avatar src={userPhotoURL} name={userName} size="sm" />
-          <p className="min-w-0 text-label text-muted-fg">
-            {t("support.trust.signedInAs", { name: userName || "you" })}
-          </p>
-          <Badge tone="success" className="ml-auto shrink-0">
-            {t("support.trust.signedInBadge")}
-          </Badge>
+        <div className="space-y-2 rounded-control border border-line bg-surface-raised p-3">
+          <div className="flex items-center gap-3">
+            <Avatar
+              src={anonymous ? null : userPhotoURL}
+              name={anonymous ? t("support.guest.anonymousBadge") : userName}
+              size="sm"
+            />
+            <p className="min-w-0 text-label text-muted-fg">
+              {anonymous
+                ? t("support.trust.anonymousTitle")
+                : t("support.trust.signedInAs", { name: userName || "you" })}
+            </p>
+            <Badge tone={anonymous ? "neutral" : "success"} className="ml-auto shrink-0">
+              {anonymous
+                ? t("support.guest.anonymousBadge")
+                : t("support.trust.signedInBadge")}
+            </Badge>
+          </div>
+          {onAnonymousChange && (
+            <label className="flex cursor-pointer items-start gap-2.5 border-t border-line pt-2 text-label text-fg">
+              <input
+                type="checkbox"
+                checked={anonymous}
+                onChange={(e) => onAnonymousChange(e.target.checked)}
+                className="mt-0.5 size-4 rounded border-line-strong accent-brand-strong"
+              />
+              <span className="min-w-0">
+                <span className="block font-medium text-fg">
+                  {t("support.details.anonymous")}
+                </span>
+                <span className="block text-caption text-muted-fg">
+                  {t("support.details.anonymousHint")}
+                </span>
+              </span>
+            </label>
+          )}
         </div>
       ) : (
-        <GuestPrompt creatorName={creatorName} perks={perks} />
+        <GuestPrompt
+          creatorName={creatorName}
+          perks={perks}
+          signingIn={signingIn}
+          onSignIn={onSignIn}
+        />
       )}
 
       <div>

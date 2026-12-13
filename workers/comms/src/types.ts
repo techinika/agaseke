@@ -58,6 +58,7 @@ export interface EmailQueueMessage {
   to: string[];
   data: Record<string, unknown>;
   recipientMeta?: Record<string, { name?: string; handle?: string }>;
+  retryHop?: number;
 }
 
 export interface CommsRequest {

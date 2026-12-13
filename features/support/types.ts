@@ -26,6 +26,7 @@ export interface SupportDraft {
   method: SupportMethod;
   network: MobileNetwork;
   phone: string;
+  anonymous?: boolean;
 }
 
 export interface SupportConfig {
@@ -48,6 +49,8 @@ export interface PendingSupport {
   method: SupportMethod;
   createdAt: number;
   redirectUrl?: string;
+  anonymous?: boolean;
+  guestToken?: string;
 }
 
 export interface TransactionSnapshot {
@@ -56,4 +59,5 @@ export interface TransactionSnapshot {
   amount?: number;
   currency?: string;
   type?: string;
+  anonymous?: boolean;
 }

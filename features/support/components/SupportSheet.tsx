@@ -57,7 +57,7 @@ export function SupportSheet({
     }
 
     if (flow.step === "pay") {
-      if (!isLoggedIn) {
+      if (!isLoggedIn && !flow.guestCheckoutEnabled) {
         return (
           <Button
             fullWidth
@@ -126,11 +126,15 @@ export function SupportSheet({
           phone={flow.phone}
           error={flow.error}
           isLoggedIn={isLoggedIn}
+          anonymous={flow.anonymous}
+          signingIn={flow.signingIn}
           userName={user?.displayName}
           userPhotoURL={user?.photoURL}
           perks={flow.perks}
           onMethod={flow.chooseMethod}
           onPhone={flow.setPhone}
+          onAnonymousChange={flow.setAnonymous}
+          onSignIn={() => void flow.signIn()}
           onBack={flow.backToAmount}
         />
       )}
@@ -144,6 +148,7 @@ export function SupportSheet({
           currency={flow.config.currency}
           reference={flow.reference}
           method={flow.method}
+          isAnonymous={flow.isAnonymous}
           waitingLong={flow.waitingLong}
           error={flow.error}
           cardRedirectUrl={flow.cardRedirectUrl}

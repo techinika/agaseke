@@ -10,7 +10,7 @@ import type { User } from "firebase/auth";
 import { db } from "@/db/firebase";
 import { fetchCachedCurrencies } from "@/lib/referenceCache";
 import {
-  getUserTransactions,
+  getTransactionStatus,
   initiateCardPayment,
   initiateMomoPayment,
 } from "@/lib/paymentsService";
@@ -61,9 +61,11 @@ export interface SupportRequest {
   message?: string;
   idempotencyKey: string;
   user?: User | null;
+  anonymous?: boolean;
 }
 
 function basePayload(request: SupportRequest) {
+  const isAnonymous = !request.user || Boolean(request.anonymous);
   return {
     type: "support" as const,
     creatorHandle: request.creatorHandle,
@@ -71,34 +73,44 @@ function basePayload(request: SupportRequest) {
     currency: request.currency,
     message: request.message ?? "",
     idempotencyKey: request.idempotencyKey,
+    ...(isAnonymous ? { anonymous: true } : {}),
+  };
+}
+
+function identityPayload(request: SupportRequest) {
+  const isAnonymous = !request.user || Boolean(request.anonymous);
+  if (isAnonymous) return {};
+  const email = request.user?.email?.trim() || undefined;
+  const displayName = request.user?.displayName?.trim() || undefined;
+  const displayParts = displayName ? displayName.split(/\s+/).filter(Boolean) : [];
+  return {
+    ...(email ? { email, buyerEmail: email } : {}),
+    ...(displayName ? { buyerName: displayName } : {}),
+    ...(displayParts[0] ? { firstName: displayParts[0] } : {}),
+    ...(displayParts.length > 1 ? { lastName: displayParts.slice(1).join(" ") } : {}),
   };
 }
 
 export async function startMomoSupport(
   request: SupportRequest,
-): Promise<{ ref: string }> {
+): Promise<{ ref: string; guestToken?: string }> {
   const phone = normalizeRwandaPhone(request.phone ?? "") || request.phone || "";
   const result = await initiateMomoPayment(
-    { ...basePayload(request), phone },
+    { ...basePayload(request), ...identityPayload(request), phone },
     request.idempotencyKey,
   );
-  return { ref: result.ref };
+  return { ref: result.ref, ...(result.guestToken ? { guestToken: result.guestToken } : {}) };
 }
 
 export async function startCardSupport(request: SupportRequest): Promise<{
   ref: string;
   redirectUrl: string;
+  guestToken?: string;
 }> {
-  const email = request.user?.email || "support@agaseke.com";
-  const [firstName, ...rest] = (request.user?.displayName || "Supporter").split(" ");
-
   const result = await initiateCardPayment(
     {
       ...basePayload(request),
-      email,
-      buyerEmail: email,
-      firstName: firstName || "Supporter",
-      lastName: rest.join(" ") || "Agaseke",
+      ...identityPayload(request),
     },
     request.idempotencyKey,
   );
@@ -106,6 +118,7 @@ export async function startCardSupport(request: SupportRequest): Promise<{
   return {
     ref: result.merchant_reference || result.ref,
     redirectUrl: result.redirect_url,
+    ...(result.guestToken ? { guestToken: result.guestToken } : {}),
   };
 }
 
@@ -139,8 +152,7 @@ export async function pollSupportTransaction(
   reference: string,
 ): Promise<TransactionSnapshot | null> {
   try {
-    const result = await getUserTransactions(50, 0);
-    const match = result.transactions.find((item) => item.ref === reference);
+    const match = await getTransactionStatus(reference);
     if (!match) return null;
     return {
       ref: match.ref,
@@ -148,6 +160,7 @@ export async function pollSupportTransaction(
       amount: match.amount,
       currency: match.currency,
       type: match.type,
+      anonymous: match.anonymous,
     };
   } catch {
     return null;

@@ -619,10 +619,30 @@ export async function recoverUserTransaction(params: {
   };
 }
 
+function verifyGuestTokenHash(
+  token: string | null | undefined,
+  expectedHash: string | null | undefined,
+): boolean {
+  const trimmedToken = typeof token === "string" ? token.trim() : "";
+  const trimmedHash = typeof expectedHash === "string" ? expectedHash.trim().toLowerCase() : "";
+  if (!trimmedToken || !/^[a-f0-9]{64}$/.test(trimmedHash)) {
+    return false;
+  }
+  const actualHex = crypto
+    .createHash("sha256")
+    .update(trimmedToken, "utf8")
+    .digest("hex");
+  return crypto.timingSafeEqual(
+    Buffer.from(actualHex, "hex"),
+    Buffer.from(trimmedHash, "hex"),
+  );
+}
+
 export async function cancelUserTransaction(params: {
   uid: string;
   userEmail?: string | null;
   ref: string;
+  guestToken?: string | null;
 }): Promise<{ ref: string; status: "cancelled" }> {
   const cleanRef = toStr(params.ref).trim();
   if (!cleanRef) {
@@ -635,7 +655,14 @@ export async function cancelUserTransaction(params: {
   }
 
   const { docId, data: tx } = found;
-  if (!isTransactionOwner(tx, params.uid, params.userEmail)) {
+  const signedInOwner =
+    isNonEmptyUid(params.uid) && isTransactionOwner(tx, params.uid, params.userEmail);
+  const guestOwner =
+    !signedInOwner &&
+    (toStr(tx.supporterId) === "anonymous" || Boolean(tx.anonymous)) &&
+    verifyGuestTokenHash(params.guestToken, toStr(tx.guestTokenHash));
+
+  if (!signedInOwner && !guestOwner) {
     throw new TransactionRecoveryError("You can only cancel your own transactions", 403);
   }
 

@@ -112,6 +112,18 @@ async function verifyWithJose(
   }
 }
 
+export async function optionalAuth(
+  request: Request,
+  apiKey: string,
+  projectId: string,
+): Promise<{ uid: string; email: string | null } | null | Response> {
+  const authHeader = request.headers.get("authorization");
+  if (!authHeader || !authHeader.trim()) {
+    return null;
+  }
+  return requireAuth(request, apiKey, projectId);
+}
+
 export async function requireAuth(
   request: Request,
   apiKey: string,

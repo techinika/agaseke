@@ -59,6 +59,7 @@ export interface PaymentInitRequest {
   firstName?: string;
   lastName?: string;
   idempotencyKey?: string;
+  anonymous?: boolean;
 }
 
 export type MomoInitRequest = PaymentInitRequest;
@@ -66,12 +67,24 @@ export type CardInitRequest = PaymentInitRequest;
 
 export interface MomoInitResponse {
   ref: string;
+  guestToken?: string;
 }
 
 export interface CardInitResponse {
   redirect_url: string;
   ref: string;
   merchant_reference: string;
+  guestToken?: string;
+}
+
+export interface PublicTransactionStatus {
+  ref: string;
+  status: string;
+  amount: number;
+  currency: string;
+  type: string;
+  anonymous?: boolean;
+  creatorId?: string;
 }
 
 export interface UserTransaction {
@@ -147,6 +160,26 @@ async function parseError(res: Response, fallback: string): Promise<string> {
   return fallback;
 }
 
+function isSupportOrGiftRequest(data: PaymentInitRequest): boolean {
+  return !data.type || data.type === "support" || data.type === "gift";
+}
+
+function shouldFallbackSupportInit(
+  workerRes: Response | null,
+  data: PaymentInitRequest,
+): boolean {
+  if (!isSupportOrGiftRequest(data)) return false;
+  if (!workerRes) return true;
+  if (workerRes.status === 404 || workerRes.status === 405 || workerRes.status >= 500) {
+    return true;
+  }
+  // If worker rejects unauthenticated/anonymous support before worker redeploy, fall back to /api/payments/support/initiate.
+  if (workerRes.status === 401 && (!auth.currentUser || data.anonymous)) {
+    return true;
+  }
+  return false;
+}
+
 export async function initiateMomoPayment(
   data: MomoInitRequest,
   idempotencyKey?: string,
@@ -155,17 +188,38 @@ export async function initiateMomoPayment(
   const key = idempotencyKey || data.idempotencyKey;
   const payload = key ? { ...data, idempotencyKey: key } : data;
 
-  const res = await fetch(`${PAYMENTS_WORKER_URL}/api/payments/momo/initiate`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(payload),
-  });
-
-  if (!res.ok) {
-    throw new Error(await parseError(res, "Momo payment failed to initiate"));
+  let workerRes: Response | null = null;
+  try {
+    workerRes = await fetch(`${PAYMENTS_WORKER_URL}/api/payments/momo/initiate`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    workerRes = null;
   }
 
-  return res.json();
+  if (workerRes && workerRes.ok) {
+    return workerRes.json();
+  }
+
+  if (shouldFallbackSupportInit(workerRes, data)) {
+    const localRes = await fetch("/api/payments/support/initiate", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ ...payload, method: "momo" }),
+    });
+    if (localRes.ok) {
+      return localRes.json();
+    }
+    throw new Error(await parseError(localRes, "Momo payment failed to initiate"));
+  }
+
+  if (!workerRes) {
+    throw new Error("Momo payment failed to initiate");
+  }
+
+  throw new Error(await parseError(workerRes, "Momo payment failed to initiate"));
 }
 
 export async function initiateCardPayment(
@@ -176,17 +230,81 @@ export async function initiateCardPayment(
   const key = idempotencyKey || data.idempotencyKey;
   const payload = key ? { ...data, idempotencyKey: key } : data;
 
-  const res = await fetch(`${PAYMENTS_WORKER_URL}/api/payments/card/initiate`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(payload),
-  });
-
-  if (!res.ok) {
-    throw new Error(await parseError(res, "Card payment failed to initiate"));
+  let workerRes: Response | null = null;
+  try {
+    workerRes = await fetch(`${PAYMENTS_WORKER_URL}/api/payments/card/initiate`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    workerRes = null;
   }
 
-  return res.json();
+  if (workerRes && workerRes.ok) {
+    return workerRes.json();
+  }
+
+  if (shouldFallbackSupportInit(workerRes, data)) {
+    const localRes = await fetch("/api/payments/support/initiate", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ ...payload, method: "card" }),
+    });
+    if (localRes.ok) {
+      return localRes.json();
+    }
+    throw new Error(await parseError(localRes, "Card payment failed to initiate"));
+  }
+
+  if (!workerRes) {
+    throw new Error("Card payment failed to initiate");
+  }
+
+  throw new Error(await parseError(workerRes, "Card payment failed to initiate"));
+}
+
+export async function getTransactionStatus(
+  ref: string,
+): Promise<PublicTransactionStatus | null> {
+  const cleanRef = ref.trim();
+  if (!cleanRef) return null;
+
+  const queryParam = `ref=${encodeURIComponent(cleanRef)}`;
+  let workerRes: Response | null = null;
+  try {
+    workerRes = await fetch(
+      `${PAYMENTS_WORKER_URL}/api/payments/transactions/status?${queryParam}`,
+      { method: "GET", headers: { Accept: "application/json" } },
+    );
+  } catch {
+    workerRes = null;
+  }
+
+  if (workerRes && workerRes.ok) {
+    return (await workerRes.json()) as PublicTransactionStatus;
+  }
+
+  if (
+    !workerRes ||
+    workerRes.status === 404 ||
+    workerRes.status === 405 ||
+    workerRes.status >= 500
+  ) {
+    try {
+      const localRes = await fetch(
+        `/api/payments/transactions/status?${queryParam}`,
+        { method: "GET", headers: { Accept: "application/json" } },
+      );
+      if (localRes.ok) {
+        return (await localRes.json()) as PublicTransactionStatus;
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
 }
 
 export interface PaymentMethodOption {
@@ -325,9 +443,13 @@ export interface CancelTransactionResponse {
 
 export async function cancelTransaction(
   ref: string,
+  guestToken?: string,
 ): Promise<CancelTransactionResponse> {
   const headers = await getAuthHeaders();
-  const body = JSON.stringify({ ref });
+  const body = JSON.stringify({
+    ref,
+    ...(guestToken ? { guestToken } : {}),
+  });
   const fallbackMsg = "Failed to cancel payment";
 
   let workerRes: Response | null = null;
@@ -347,6 +469,7 @@ export async function cancelTransaction(
 
   if (
     !workerRes ||
+    (workerRes.status === 401 && (!auth.currentUser || Boolean(guestToken))) ||
     workerRes.status === 403 ||
     workerRes.status === 404 ||
     workerRes.status >= 500

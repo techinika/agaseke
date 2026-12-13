@@ -16,6 +16,8 @@ import {
 import Link from "next/link";
 import { AgasekeLogo } from "@/components/brand/AgasekeLogo";
 import { fetchGatheringById, subscribeToTransactionByRef } from "@/lib/transactions";
+import { getTransactionStatus } from "@/lib/paymentsService";
+import { clearPendingSupport } from "@/features/support/utils";
 import { formatMoney as formatCurrency } from "@/lib/format/money";
 import { getCurrencyDefinition } from "@/lib/money/registry.generated";
 
@@ -65,33 +67,78 @@ export default function PaymentCallback() {
     });
   }, []);
 
-  const listenToTransaction = useCallback(
-    (ref: string) => {
-      unsubscribeRef.current = subscribeToTransactionByRef(ref, async (data) => {
-        if (!data) return;
-        setTxData(data);
+  const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const settledRef = useRef(false);
 
-        if (data.type === "gathering" && data.gatheringId) {
-          try {
-            const gathering = await fetchGatheringById(String(data.gatheringId));
-            if (gathering) setGatheringData(gathering);
-          } catch (e) {
-            console.error("Failed to fetch gathering:", e);
-          }
-        }
+  const handleTransactionUpdate = useCallback(
+    async (data: Record<string, unknown> | null) => {
+      if (!data || settledRef.current) return;
+      setTxData(data);
 
-        if (data.status === "successful" || data.status === "success") {
-          setStatus("success");
-          triggerConfetti();
-          if (unsubscribeRef.current) unsubscribeRef.current();
-        } else if (data.status === "expired" || data.status === "failed") {
-          setErrorReason(data.status === "expired" ? "expired" : "failed");
-          setStatus("error");
-          if (unsubscribeRef.current) unsubscribeRef.current();
+      if (data.type === "gathering" && data.gatheringId) {
+        try {
+          const gathering = await fetchGatheringById(String(data.gatheringId));
+          if (gathering) setGatheringData(gathering);
+        } catch (e) {
+          console.error("Failed to fetch gathering:", e);
         }
-      });
+      }
+
+      const rawStatus = String(data.status || "").trim().toLowerCase();
+      if (["successful", "success", "completed", "paid"].includes(rawStatus)) {
+        settledRef.current = true;
+        setStatus("success");
+        clearPendingSupport();
+        triggerConfetti();
+        if (unsubscribeRef.current) unsubscribeRef.current();
+        if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+      } else if (
+        ["expired", "failed", "cancelled", "canceled", "stalled", "reversed"].includes(rawStatus)
+      ) {
+        settledRef.current = true;
+        setErrorReason(rawStatus === "expired" ? "expired" : "failed");
+        setStatus("error");
+        clearPendingSupport();
+        if (unsubscribeRef.current) unsubscribeRef.current();
+        if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+      }
     },
     [triggerConfetti],
+  );
+
+  const listenToTransaction = useCallback(
+    (ref: string) => {
+      settledRef.current = false;
+      const pollOnce = async () => {
+        if (settledRef.current) return;
+        const snapshot = await getTransactionStatus(ref).catch(() => null);
+        if (snapshot) {
+          await handleTransactionUpdate(snapshot as unknown as Record<string, unknown>);
+        }
+      };
+
+      const startPolling = () => {
+        if (pollIntervalRef.current || settledRef.current) return;
+        void pollOnce();
+        pollIntervalRef.current = setInterval(() => {
+          void pollOnce();
+        }, 4000);
+      };
+
+      void pollOnce();
+      startPolling();
+
+      unsubscribeRef.current = subscribeToTransactionByRef(
+        ref,
+        (data) => {
+          void handleTransactionUpdate(data);
+        },
+        () => {
+          startPolling();
+        },
+      );
+    },
+    [handleTransactionUpdate],
   );
 
   useEffect(() => {
@@ -105,6 +152,7 @@ export default function PaymentCallback() {
 
     return () => {
       if (unsubscribeRef.current) unsubscribeRef.current();
+      if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
     };
   }, [merchantRef, listenToTransaction]);
 

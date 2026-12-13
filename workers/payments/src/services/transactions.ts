@@ -1,5 +1,10 @@
 import type { Env } from "../types";
-import { firestoreQueryAll, firestoreGet, convertFromFields } from "../firestore";
+import {
+  firestoreQuery,
+  firestoreQueryAll,
+  firestoreGet,
+  convertFromFields,
+} from "../firestore";
 
 export interface UserTransaction {
   ref: string;
@@ -223,5 +228,55 @@ export async function getUserTransactions(
     counts,
     limit: clampedLimit,
     offset: clampedOffset,
+  };
+}
+
+export interface PublicTransactionStatus {
+  ref: string;
+  status: string;
+  amount: number;
+  currency: string;
+  type: string;
+  anonymous: boolean;
+  creatorId?: string;
+}
+
+export async function getPublicTransactionStatus(
+  env: Env,
+  ref: string,
+): Promise<PublicTransactionStatus | null> {
+  const cleanRef = ref.trim();
+  if (!/^[A-Za-z0-9._:-]{8,128}$/.test(cleanRef)) {
+    return null;
+  }
+
+  const docs = await firestoreQuery(env, "transactions", "ref", {
+    stringValue: cleanRef,
+  }, 1);
+  let doc = docs[0];
+  if (!doc) {
+    const directDoc = await firestoreGet(
+      env,
+      `transactions/${encodeURIComponent(cleanRef)}`,
+    );
+    if (directDoc?.fields) {
+      doc = { name: directDoc.name || `transactions/${cleanRef}`, fields: directDoc.fields };
+    }
+  }
+  if (!doc?.fields) return null;
+
+  const data = convertFromFields(doc.fields as Record<string, unknown>);
+  const resolvedRef = toString(data.ref) || cleanRef;
+  const status = normalizeReadStatus(data, Date.now());
+  const creatorHandle = toString(data.creatorId) || toString(data.creatorHandle);
+
+  return {
+    ref: resolvedRef,
+    status,
+    amount: toNumber(data.amount),
+    currency: resolveTxCurrency(data),
+    type: toString(data.type) || "support",
+    anonymous: Boolean(data.anonymous) || toString(data.supporterId) === "anonymous",
+    ...(creatorHandle ? { creatorId: creatorHandle } : {}),
   };
 }

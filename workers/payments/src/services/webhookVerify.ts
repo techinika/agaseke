@@ -99,11 +99,14 @@ export function mapPesapalStatus(
     case "complete":
     case "successful":
     case "success":
+    case "paid":
+    case "settled":
       return "successful";
     case "pending":
       return "pending";
     case "processing":
     case "in progress":
+    case "in_progress":
       return "processing";
     case "failed":
     case "failure":
@@ -111,6 +114,9 @@ export function mapPesapalStatus(
     case "canceled":
     case "reversed":
     case "invalid":
+    case "declined":
+    case "aborted":
+    case "voided":
       return "failed";
     case "expired":
       return "expired";

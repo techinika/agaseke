@@ -18,12 +18,14 @@ export interface IdempotentStart {
 export function buildRetryPayload(
   resolved: ResolvedPayment,
   body: InitRequest,
+  isAnonymous = false,
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     creatorHandle: resolved.creatorHandle,
     type: resolved.type,
     currency: resolved.currency,
     message: typeof body.message === "string" ? body.message : "",
+    ...(isAnonymous ? { anonymous: true } : {}),
   };
 
   if (resolved.type === "support" || resolved.type === "gift") {
@@ -31,11 +33,13 @@ export function buildRetryPayload(
   }
 
   if (body.phone) payload.phone = body.phone;
-  if (body.email) payload.email = body.email;
-  if (body.buyerEmail) payload.buyerEmail = body.buyerEmail;
-  if (body.buyerName) payload.buyerName = body.buyerName;
-  if (body.firstName) payload.firstName = body.firstName;
-  if (body.lastName) payload.lastName = body.lastName;
+  if (!isAnonymous) {
+    if (body.email) payload.email = body.email;
+    if (body.buyerEmail) payload.buyerEmail = body.buyerEmail;
+    if (body.buyerName) payload.buyerName = body.buyerName;
+    if (body.firstName) payload.firstName = body.firstName;
+    if (body.lastName) payload.lastName = body.lastName;
+  }
 
   if (resolved.productId) {
     payload.productId = resolved.productId;

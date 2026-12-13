@@ -100,6 +100,8 @@ export interface InitRequest {
   idempotencyKey?: string;
   /** Locked FX quote created by POST /api/payments/quote. */
   quoteId?: string;
+  /** True when the supporter opted to give anonymously without exposing profile/email. */
+  anonymous?: boolean;
 }
 
 export type MomoInitRequest = InitRequest;
@@ -110,6 +112,7 @@ export interface PaymentInitResult {
   status: string;
   redirect_url?: string;
   merchant_reference?: string;
+  guestToken?: string;
 }
 
 export interface PaypackWebhookPayload {

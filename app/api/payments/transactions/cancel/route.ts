@@ -1,26 +1,34 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAuth } from "@/lib/authMiddleware";
+import { optionalAuth, unauthorized } from "@/lib/authMiddleware";
 import {
   cancelUserTransaction,
   TransactionRecoveryError,
 } from "@/lib/payments/transactionRecovery";
 
 export async function POST(request: NextRequest) {
-  const authUser = await requireAuth(request);
-  if (authUser instanceof NextResponse) return authUser;
+  const authResult = await optionalAuth(request);
+  if (authResult instanceof NextResponse) return authResult;
 
-  let body: { ref?: unknown };
+  let body: { ref?: unknown; guestToken?: unknown };
   try {
-    body = (await request.json()) as { ref?: unknown };
+    body = (await request.json()) as { ref?: unknown; guestToken?: unknown };
   } catch {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
 
+  const guestToken =
+    typeof body.guestToken === "string" ? body.guestToken.trim() : "";
+
+  if (!authResult && !guestToken) {
+    return unauthorized("Authentication required");
+  }
+
   try {
     const result = await cancelUserTransaction({
-      uid: authUser.uid,
-      userEmail: authUser.email,
+      uid: authResult?.uid || "anonymous",
+      userEmail: authResult?.email ?? null,
       ref: typeof body.ref === "string" ? body.ref : "",
+      guestToken,
     });
     return NextResponse.json(result);
   } catch (error) {

@@ -54,6 +54,7 @@ import { CreatorMessagesPanel } from "./MessagesPage";
 interface SupporterSupport {
   id: string;
   supporterId: string | null;
+  anonymous?: boolean;
   amount: number;
   currency: string;
   createdAt: any;
@@ -156,7 +157,10 @@ export default function SupportersPage() {
 
     supports.forEach((support) => {
       const cur = resolveHistoricalCurrency(support as unknown as Record<string, unknown>);
-      const origId = support.supporterId || "anonymous";
+      const origId =
+        support.anonymous || !support.supporterId || support.supporterId === "anonymous"
+          ? "anonymous"
+          : support.supporterId;
       const id = `${origId}_${cur}`;
       const existing = grouped.get(id);
 

@@ -41,7 +41,9 @@ export interface AdminTransactionItem {
   creatorUid: string;
   creatorName: string;
   supporterId: string;
+  buyerId?: string;
   initiatedBy: string;
+  anonymous?: boolean;
   payerName: string;
   payerEmail: string;
   phone: string;
@@ -56,6 +58,30 @@ export interface AdminTransactionItem {
   retriedRef: string;
   retryOfRef: string;
   redirectUrl: string;
+}
+
+function getNonAnonymousPayerUid(tx: AdminTransactionItem): string {
+  if (tx.anonymous) return "";
+  for (const candidate of [tx.supporterId, tx.buyerId, tx.initiatedBy]) {
+    const clean = (candidate || "").trim();
+    if (clean && clean !== "anonymous") return clean;
+  }
+  return "";
+}
+
+function formatPayerPrimary(tx: AdminTransactionItem): string {
+  if (tx.anonymous === true || tx.supporterId === "anonymous") {
+    return "Anonymous";
+  }
+  const primary =
+    tx.payerName?.trim() ||
+    tx.payerEmail?.trim() ||
+    tx.phone?.trim();
+  if (primary) return primary;
+  if (getNonAnonymousPayerUid(tx)) {
+    return "Signed-in supporter";
+  }
+  return "Anonymous";
 }
 
 interface AdminTransactionsResponse {
@@ -581,7 +607,7 @@ export default function AdminTransactionsPage() {
                       </td>
                       <td className="px-4 py-3">
                         <p className="font-medium text-fg">
-                          {tx.payerName || tx.payerEmail || tx.phone || "Anonymous"}
+                          {formatPayerPrimary(tx)}
                         </p>
                         {(tx.payerEmail || tx.phone) && tx.payerName && (
                           <p className="text-caption text-muted-fg">
@@ -791,9 +817,17 @@ export default function AdminTransactionsPage() {
               <div>
                 <dt className="text-caption text-muted-fg">Payer</dt>
                 <dd className="font-semibold text-fg">
-                  {selectedTx.payerName || "Anonymous"}
+                  {formatPayerPrimary(selectedTx)}
                 </dd>
               </div>
+              {getNonAnonymousPayerUid(selectedTx) && (
+                <div>
+                  <dt className="text-caption text-muted-fg">Account UID</dt>
+                  <dd className="break-all font-mono text-caption text-fg">
+                    {getNonAnonymousPayerUid(selectedTx)}
+                  </dd>
+                </div>
+              )}
               <div>
                 <dt className="text-caption text-muted-fg">Email / Phone</dt>
                 <dd className="break-all text-fg">
@@ -962,10 +996,7 @@ export default function AdminTransactionsPage() {
               <div>
                 <dt className="text-muted-fg">Payer</dt>
                 <dd className="font-semibold text-fg">
-                  {confirmTargetTx.payerName ||
-                    confirmTargetTx.payerEmail ||
-                    confirmTargetTx.phone ||
-                    "Anonymous"}
+                  {formatPayerPrimary(confirmTargetTx)}
                 </dd>
               </div>
             </dl>

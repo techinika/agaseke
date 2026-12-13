@@ -6,7 +6,7 @@ import { getService } from "./services";
 import { renderEmailHtml, renderEmailText } from "./template";
 import { firestorePost } from "./firestore";
 import { checkRateLimit } from "./rateLimit";
-import { sendSesEmail } from "./ses";
+import { isSystemicSesError, isTransientSesError, sendSesEmail } from "./ses";
 import { deferAudit, drainPending, flushPending } from "./audit";
 import { logEmailSend } from "./logger";
 import type { MessageBatch, ExecutionContext, ScheduledController } from "@cloudflare/workers-types";
@@ -63,8 +63,25 @@ function toArray(v: string | string[] | undefined | null): string[] {
   return (Array.isArray(v) ? v : [v]).filter(Boolean);
 }
 
-const BATCH_SIZE = 100;
-const SEND_CONCURRENCY = 8;
+const QUEUE_CHUNK_SIZE = 20;
+const QUEUE_SEND_BATCH_LIMIT = 100;
+const INLINE_BATCH_SIZE = 25;
+const SEND_CONCURRENCY = 4;
+const EMAIL_SYNTAX_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function dedupeEmails(emails: string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of emails) {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(trimmed);
+  }
+  return result;
+}
 
 const BULK_PURPOSES = new Set(["broadcast", "message_digest", "content_new"]);
 
@@ -291,20 +308,47 @@ async function sendSesBatch(
   env: Env,
   from: string,
   uid: string,
-): Promise<{ sentCount: number; lastId?: string }> {
+): Promise<{
+  sentCount: number;
+  lastId?: string;
+  transientFailedEmails: string[];
+  permanentFailureCount: number;
+  firstError?: unknown;
+}> {
   let sentCount = 0;
   let lastId: string | undefined;
   let index = 0;
-  const errors: unknown[] = [];
+  let systemicError: unknown = null;
+  let firstError: unknown = null;
+  let permanentFailureCount = 0;
+  const transientFailedEmails: string[] = [];
 
   const archive = (fields: Record<string, unknown>): void => {
     deferAudit(firestorePost(env, "sentEmails", { fields }));
   };
 
   async function worker(): Promise<void> {
-    while (index < items.length && errors.length === 0) {
+    while (index < items.length && !systemicError) {
       const item = items[index++];
       const now = new Date().toISOString();
+
+      if (!EMAIL_SYNTAX_RE.test(item.email)) {
+        const syntaxErr = new Error(`Invalid recipient email format: ${item.email}`);
+        if (!firstError) firstError = syntaxErr;
+        permanentFailureCount += 1;
+        archive({
+          email: { stringValue: item.email },
+          status: { stringValue: "failed" },
+          from: { stringValue: from },
+          purpose: { stringValue: purpose },
+          subject: { stringValue: item.subject },
+          recipientName: { stringValue: item.name },
+          error: { stringValue: syntaxErr.message.slice(0, 2000) },
+          sentAt: { timestampValue: now },
+        });
+        continue;
+      }
+
       try {
         const messageId = await sendSesEmail(env, {
           to: [item.email],
@@ -327,7 +371,15 @@ async function sendSesBatch(
           sentAt: { timestampValue: now },
         });
       } catch (err) {
-        errors.push(err);
+        if (!firstError) firstError = err;
+        if (isSystemicSesError(err)) {
+          systemicError = err;
+        } else if (isTransientSesError(err)) {
+          transientFailedEmails.push(item.email);
+        } else {
+          permanentFailureCount += 1;
+        }
+
         archive({
           email: { stringValue: item.email },
           status: { stringValue: "failed" },
@@ -355,7 +407,7 @@ async function sendSesBatch(
   for (let i = 0; i < poolSize; i++) workers.push(worker());
   await Promise.all(workers);
 
-  if (errors.length > 0) {
+  if (systemicError) {
     deferAudit(
       logEmailSend(env, {
         purpose: purpose as EmailPurpose,
@@ -363,13 +415,33 @@ async function sendSesBatch(
         recipients: items.map((i) => i.email).join(", "),
         subject: items[0]?.subject ?? "",
         uid,
-        error: errors[0] instanceof Error ? errors[0].message : String(errors[0]),
+        error: systemicError instanceof Error ? systemicError.message : String(systemicError),
       }),
     );
-    throw errors[0];
+    throw systemicError;
   }
 
-  return { sentCount, lastId };
+  if (sentCount === 0 && permanentFailureCount > 0 && transientFailedEmails.length === 0 && firstError) {
+    deferAudit(
+      logEmailSend(env, {
+        purpose: purpose as EmailPurpose,
+        recipientCount: items.length,
+        recipients: items.map((i) => i.email).join(", "),
+        subject: items[0]?.subject ?? "",
+        uid,
+        error: firstError instanceof Error ? firstError.message : String(firstError),
+      }),
+    );
+    throw firstError;
+  }
+
+  return {
+    sentCount,
+    lastId,
+    transientFailedEmails,
+    permanentFailureCount,
+    firstError,
+  };
 }
 
 async function sendEmailBatch(
@@ -379,7 +451,20 @@ async function sendEmailBatch(
   enrichedData: Record<string, unknown>,
   env: Env,
   uid = "",
-): Promise<{ lastId?: string; count: number; from: string }> {
+): Promise<{
+  lastId?: string;
+  count: number;
+  sentCount: number;
+  from: string;
+  transientFailedEmails: string[];
+  firstError?: unknown;
+}> {
+  const dedupedRecipients = dedupeEmails(allRecipients);
+  const metaLower: Record<string, { name?: string; handle?: string }> = {};
+  for (const [key, val] of Object.entries(recipientMeta)) {
+    if (key) metaLower[key.toLowerCase()] = val;
+  }
+
   const appUrl = env.APP_URL || "https://agaseke.me";
   const resolvedSender = service.resolveSender
     ? await service.resolveSender(enrichedData, env)
@@ -401,10 +486,12 @@ async function sendEmailBatch(
 
   let sentCount = 0;
   let lastId: string | undefined;
+  let firstError: unknown;
+  const allTransientFailed: string[] = [];
   const purpose = enrichedData.purpose as string;
 
-  const items = allRecipients.map((email) => {
-    const info = recipientMeta[email] ?? {};
+  const items = dedupedRecipients.map((email) => {
+    const info = recipientMeta[email] ?? metaLower[email.toLowerCase()] ?? {};
     const name = info.name || email.split("@")[0] || "there";
     const handle = info.handle || creatorHandle;
     const safeHtmlName = escapeHtml(name);
@@ -421,34 +508,102 @@ async function sendEmailBatch(
     };
   });
 
-  for (const batchChunk of chunk(items, BATCH_SIZE)) {
-    const { sentCount: chunkSent, lastId: chunkLastId } = await sendSesBatch(
+  for (const batchChunk of chunk(items, INLINE_BATCH_SIZE)) {
+    const chunkRes = await sendSesBatch(
       batchChunk,
       purpose,
       env,
       from,
       uid,
     );
-    sentCount += chunkSent;
-    lastId = chunkLastId ?? lastId;
+    sentCount += chunkRes.sentCount;
+    lastId = chunkRes.lastId ?? lastId;
+    if (!firstError && chunkRes.firstError) firstError = chunkRes.firstError;
+    if (chunkRes.transientFailedEmails.length > 0) {
+      allTransientFailed.push(...chunkRes.transientFailedEmails);
+    }
 
     console.info(
-      `Batch sent: purpose=${purpose}, batch=${chunkSent}, sent=${sentCount}/${allRecipients.length}`,
+      `Batch sent: purpose=${purpose}, batch=${chunkRes.sentCount}, sent=${sentCount}/${dedupedRecipients.length}`,
     );
   }
 
   deferAudit(
     logEmailSend(env, {
       purpose: purpose as EmailPurpose,
-      recipientCount: allRecipients.length,
-      recipients: allRecipients.join(", "),
+      recipientCount: dedupedRecipients.length,
+      recipients: dedupedRecipients.join(", "),
       subject: rawSubject,
       uid,
       messageId: lastId,
+      ...(firstError && sentCount < dedupedRecipients.length
+        ? {
+            error: `Partial/failed (${sentCount}/${dedupedRecipients.length} sent): ${
+              firstError instanceof Error ? firstError.message : String(firstError)
+            }`,
+          }
+        : {}),
     }),
   );
 
-  return { lastId, count: allRecipients.length, from };
+  return {
+    lastId,
+    count: dedupedRecipients.length,
+    sentCount,
+    from,
+    transientFailedEmails: allTransientFailed,
+    firstError,
+  };
+}
+
+function buildQueueMetaSubset(
+  emails: string[],
+  meta: Record<string, { name?: string; handle?: string }>,
+): Record<string, { name?: string; handle?: string }> {
+  const subset: Record<string, { name?: string; handle?: string }> = {};
+  const metaLower: Record<string, { name?: string; handle?: string }> = {};
+  for (const [k, v] of Object.entries(meta)) {
+    if (k) metaLower[k.toLowerCase()] = v;
+  }
+  for (const email of emails) {
+    const info = meta[email] ?? metaLower[email.toLowerCase()];
+    if (info) subset[email] = info;
+  }
+  return subset;
+}
+
+async function enqueueEmailChunks(
+  queue: Env["AGASEKE_EMAIL_QUEUE"],
+  purpose: EmailQueueMessage["purpose"],
+  recipients: string[],
+  rawData: Record<string, unknown>,
+  meta: Record<string, { name?: string; handle?: string }>,
+  retryHop = 0,
+): Promise<number> {
+  const queueData = { ...rawData };
+  delete queueData.recipients;
+  delete queueData.recipientIds;
+
+  const recipientChunks = chunk(recipients, QUEUE_CHUNK_SIZE);
+  const messages: EmailQueueMessage[] = recipientChunks.map((toChunk) => ({
+    purpose,
+    to: toChunk,
+    data: queueData,
+    recipientMeta: buildQueueMetaSubset(toChunk, meta),
+    ...(retryHop > 0 ? { retryHop } : {}),
+  }));
+
+  if (typeof queue.sendBatch === "function") {
+    for (const messageBatch of chunk(messages, QUEUE_SEND_BATCH_LIMIT)) {
+      await queue.sendBatch(messageBatch.map((body) => ({ body })));
+    }
+  } else {
+    for (const msg of messages) {
+      await queue.send(msg);
+    }
+  }
+
+  return messages.length;
 }
 
 async function sendEmail(
@@ -467,7 +622,7 @@ async function sendEmail(
     service.resolveRecipients(enrichedData, env),
   ]);
 
-  const toArr = toArray(addresses.to);
+  const toArr = dedupeEmails(toArray(addresses.to));
   if (toArr.length === 0) {
     if (req.purpose === "content_new" || req.purpose === "support_thank_you") {
       console.info("[comms] Skipping email send with 0 resolved recipients", {
@@ -492,15 +647,16 @@ async function sendEmail(
   const reqCc = toArray(req.cc);
   const reqBcc = toArray(req.bcc);
 
-  const allRecipients = [...new Set([...toArr, ...ccArr, ...bccFromService, ...reqCc, ...reqBcc])];
+  const allRecipients = dedupeEmails([...toArr, ...ccArr, ...bccFromService, ...reqCc, ...reqBcc]);
   const meta = addresses.recipientMeta ?? {};
 
   if (BULK_PURPOSES.has(req.purpose) && env.AGASEKE_EMAIL_QUEUE) {
-    let sendTarget: string[] = toArr;
     if (ccArr.length > 0 || bccFromService.length > 0 || reqCc.length > 0 || reqBcc.length > 0) {
-      sendTarget = allRecipients;
       console.warn(`Bulk purpose "${req.purpose}" with cc/bcc delivered inline`);
-      const result = await sendEmailBatch(sendTarget, meta, service, enrichedData, env, auth.uid);
+      const result = await sendEmailBatch(allRecipients, meta, service, enrichedData, env, auth.uid);
+      if (result.transientFailedEmails.length > 0 && result.sentCount === 0 && result.firstError) {
+        throw result.firstError;
+      }
       return {
         success: true,
         messageId: result.lastId,
@@ -510,22 +666,28 @@ async function sendEmail(
       };
     }
 
-    const message: EmailQueueMessage = {
-      purpose: req.purpose as EmailQueueMessage["purpose"],
-      to: sendTarget,
-      data: req.data,
-      recipientMeta: meta,
-    };
-    await env.AGASEKE_EMAIL_QUEUE.send(message);
+    const chunkCount = await enqueueEmailChunks(
+      env.AGASEKE_EMAIL_QUEUE,
+      req.purpose as EmailQueueMessage["purpose"],
+      toArr,
+      req.data,
+      meta,
+    );
+    console.info(
+      `Broadcast queued: purpose=${req.purpose}, recipients=${toArr.length}, chunks=${chunkCount}`,
+    );
     return {
       success: true,
       purpose: req.purpose,
-      recipientCount: sendTarget.length,
+      recipientCount: toArr.length,
       queued: true,
     };
   }
 
   const result = await sendEmailBatch(allRecipients, meta, service, enrichedData, env, auth.uid);
+  if (result.transientFailedEmails.length > 0 && result.sentCount === 0 && result.firstError) {
+    throw result.firstError;
+  }
   console.info(
     `Email sent: purpose=${req.purpose}, recipients=${result.count}, emailId=${result.lastId}`,
   );
@@ -693,6 +855,7 @@ const commsWorker = {
         const service = getService(job.purpose as CommsRequest["purpose"]);
         if (!service) {
           console.error(`Comms queue: unknown purpose ${job.purpose}`);
+          message.ack();
           continue;
         }
 
@@ -706,8 +869,29 @@ const commsWorker = {
           enrichedData,
           env,
         );
+
+        if (result.transientFailedEmails.length > 0) {
+          if (result.sentCount === 0) {
+            message.retry();
+            continue;
+          }
+          // Re-enqueue only the remaining transient failures so already-sent recipients are never duplicated
+          const nextHop = (job.retryHop ?? 0) + 1;
+          if (env.AGASEKE_EMAIL_QUEUE && nextHop <= 2) {
+            await enqueueEmailChunks(
+              env.AGASEKE_EMAIL_QUEUE,
+              job.purpose,
+              result.transientFailedEmails,
+              job.data,
+              job.recipientMeta ?? {},
+              nextHop,
+            );
+          }
+        }
+
+        message.ack();
         console.info(
-          `Queued email sent: purpose=${job.purpose}, recipients=${result.count}, emailId=${result.lastId}`,
+          `Queued email processed: purpose=${job.purpose}, sent=${result.sentCount}/${result.count}, emailId=${result.lastId}`,
         );
       } catch (error) {
         console.error(`Comms queue processing error for ${job.purpose}:`, error);

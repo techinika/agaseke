@@ -302,62 +302,59 @@ export function parseSesErrorResponse(params: {
   };
 }
 
-/**
- * Send one email via Amazon SES v2 (SendEmail). Returns the SES MessageId.
- */
-export async function sendSesEmail(env: Env, input: SesEmailInput): Promise<string> {
-  const region = (env.AWS_REGION || "eu-north-1").trim();
-  const fromEmailEnv = (env.FROM_EMAIL || "").trim();
-
-  if (!env.AWS_ACCESS_KEY_ID?.trim() || !env.AWS_SECRET_ACCESS_KEY?.trim()) {
-    throw new SesError({
-      message: "AWS SES credentials are not configured (missing AWS_ACCESS_KEY_ID or AWS_SECRET_ACCESS_KEY)",
-      httpStatus: 500,
-      awsCode: "MissingCredentials",
-      stage: "config",
-      hint: "Add AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY secrets to the agaseke-comms Cloudflare Worker.",
-    });
+export function isTransientSesError(err: unknown): boolean {
+  if (!(err instanceof SesError)) return false;
+  const code = err.awsCode.toLowerCase();
+  const msg = err.message.toLowerCase();
+  if (
+    code.includes("daily") ||
+    code.includes("quota") ||
+    code.includes("accountspaused") ||
+    code.includes("accountsendingpaused") ||
+    msg.includes("daily") ||
+    msg.includes("maximum sending limit")
+  ) {
+    return false;
   }
+  if (err.stage === "network") return true;
+  if (err.httpStatus === 429 || err.httpStatus >= 500) return true;
+  return (
+    code.includes("throttling") ||
+    code.includes("toomanyrequests") ||
+    code.includes("serviceunavailable") ||
+    code.includes("internalfailure")
+  );
+}
 
-  if (!fromEmailEnv || !fromEmailEnv.includes("@")) {
-    throw new SesError({
-      message: `FROM_EMAIL is missing or invalid ("${fromEmailEnv || "empty"}")`,
-      httpStatus: 500,
-      awsCode: "InvalidFromEmail",
-      stage: "config",
-      hint: "Set FROM_EMAIL (e.g. no-reply@mail.agaseke.me) in agaseke-comms worker variables.",
-    });
-  }
+export function isSystemicSesError(err: unknown): boolean {
+  if (!(err instanceof SesError)) return false;
+  if (err.stage === "config" || err.stage === "auth") return true;
+  const code = err.awsCode.toLowerCase();
+  const msg = err.message.toLowerCase();
+  return (
+    code.includes("accountspaused") ||
+    code.includes("accountsendingpaused") ||
+    code.includes("mailfromdomainnotverified") ||
+    code.includes("daily") ||
+    code.includes("quota") ||
+    msg.includes("daily") ||
+    msg.includes("sending is paused")
+  );
+}
 
-  const { to, cc = [], bcc = [], from, replyTo = [], subject, html, text } = input;
-  const safeDefaultFrom = `${sanitizeDisplayName(env.FROM_NAME, "Agaseke")} <${fromEmailEnv}>`;
-  const fromEmailAddress =
-    from && !/[\r\n\0]/.test(from) && from.includes("@") ? from : safeDefaultFrom;
-
-  const payload = JSON.stringify({
-    FromEmailAddress: fromEmailAddress,
-    Destination: {
-      ToAddresses: to,
-      ...(cc.length > 0 ? { CcAddresses: cc } : {}),
-      ...(bcc.length > 0 ? { BccAddresses: bcc } : {}),
-    },
-    ...(replyTo.length > 0 ? { ReplyToAddresses: replyTo } : {}),
-    Content: {
-      Simple: {
-        Subject: { Data: subject },
-        Body: {
-          Html: { Data: html },
-          Text: { Data: text },
-        },
-      },
-    },
-  });
-
+async function sendSesEmailOnce(params: {
+  payload: string;
+  region: string;
+  fromEmailEnv: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+}): Promise<string> {
+  const { payload, region, fromEmailEnv, accessKeyId, secretAccessKey } = params;
   const { authorization, amzDate, payloadHash } = await signV4({
     payload,
     region,
-    accessKeyId: env.AWS_ACCESS_KEY_ID.trim(),
-    secretAccessKey: env.AWS_SECRET_ACCESS_KEY.trim(),
+    accessKeyId,
+    secretAccessKey,
   });
 
   const host = `email.${region}.amazonaws.com`;
@@ -408,6 +405,84 @@ export async function sendSesEmail(env: Env, input: SesEmailInput): Promise<stri
 
   const data = (await res.json()) as { MessageId: string };
   return data.MessageId;
+}
+
+/**
+ * Send one email via Amazon SES v2 (SendEmail). Retries transient throttling/network
+ * failures with bounded backoff. Returns the SES MessageId.
+ */
+export async function sendSesEmail(env: Env, input: SesEmailInput): Promise<string> {
+  const region = (env.AWS_REGION || "eu-north-1").trim();
+  const fromEmailEnv = (env.FROM_EMAIL || "").trim();
+  const accessKeyId = env.AWS_ACCESS_KEY_ID?.trim() || "";
+  const secretAccessKey = env.AWS_SECRET_ACCESS_KEY?.trim() || "";
+
+  if (!accessKeyId || !secretAccessKey) {
+    throw new SesError({
+      message: "AWS SES credentials are not configured (missing AWS_ACCESS_KEY_ID or AWS_SECRET_ACCESS_KEY)",
+      httpStatus: 500,
+      awsCode: "MissingCredentials",
+      stage: "config",
+      hint: "Add AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY secrets to the agaseke-comms Cloudflare Worker.",
+    });
+  }
+
+  if (!fromEmailEnv || !fromEmailEnv.includes("@")) {
+    throw new SesError({
+      message: `FROM_EMAIL is missing or invalid ("${fromEmailEnv || "empty"}")`,
+      httpStatus: 500,
+      awsCode: "InvalidFromEmail",
+      stage: "config",
+      hint: "Set FROM_EMAIL (e.g. no-reply@mail.agaseke.me) in agaseke-comms worker variables.",
+    });
+  }
+
+  const { to, cc = [], bcc = [], from, replyTo = [], subject, html, text } = input;
+  const safeDefaultFrom = `${sanitizeDisplayName(env.FROM_NAME, "Agaseke")} <${fromEmailEnv}>`;
+  const fromEmailAddress =
+    from && !/[\r\n\0]/.test(from) && from.includes("@") ? from : safeDefaultFrom;
+
+  const payload = JSON.stringify({
+    FromEmailAddress: fromEmailAddress,
+    Destination: {
+      ToAddresses: to,
+      ...(cc.length > 0 ? { CcAddresses: cc } : {}),
+      ...(bcc.length > 0 ? { BccAddresses: bcc } : {}),
+    },
+    ...(replyTo.length > 0 ? { ReplyToAddresses: replyTo } : {}),
+    Content: {
+      Simple: {
+        Subject: { Data: subject },
+        Body: {
+          Html: { Data: html },
+          Text: { Data: text },
+        },
+      },
+    },
+  });
+
+  const maxRetries = 2;
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await sendSesEmailOnce({
+        payload,
+        region,
+        fromEmailEnv,
+        accessKeyId,
+        secretAccessKey,
+      });
+    } catch (err) {
+      lastError = err;
+      if (attempt < maxRetries && isTransientSesError(err)) {
+        const delayMs = 250 * 2 ** attempt + Math.floor(Math.random() * 120);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError;
 }
 
 export interface SesHealthCheck {

@@ -12,6 +12,7 @@ import {
   buildRetryPayload,
   finishAttempt,
 } from "./initiate";
+import { generateGuestToken, hashGuestToken } from "./guestToken";
 
 function describePayment(
   type: string,
@@ -38,9 +39,21 @@ function describePayment(
 }
 
 interface PesapalErrorPayload {
-  type?: string;
-  code?: string;
-  message?: string;
+  error_type?: string | null;
+  type?: string | null;
+  code?: string | null;
+  message?: string | null;
+}
+
+function hasPesapalError(error: unknown): error is PesapalErrorPayload {
+  if (!error || typeof error !== "object") return Boolean(error);
+  const rec = error as Record<string, unknown>;
+  return Boolean(
+    (typeof rec.code === "string" && rec.code.trim()) ||
+    (typeof rec.message === "string" && rec.message.trim()) ||
+    (typeof rec.error_type === "string" && rec.error_type.trim()) ||
+    (typeof rec.type === "string" && rec.type.trim()),
+  );
 }
 
 function formatPesapalError(error: PesapalErrorPayload | undefined, fallback: string): string {
@@ -93,11 +106,16 @@ export async function initiateCardPayment(
     );
   }
 
+  const isAnonymous =
+    (resolved.type === "support" || resolved.type === "gift") &&
+    (uid === "anonymous" || Boolean(body.anonymous));
+  const effectiveUid = isAnonymous ? "anonymous" : uid;
+
   const attempt = await beginIdempotentAttempt(
     env,
     resolved,
     body,
-    uid,
+    effectiveUid,
     idempotencyKey,
   );
 
@@ -110,13 +128,14 @@ export async function initiateCardPayment(
     };
   }
 
-  const email =
-    (typeof body.buyerEmail === "string" && body.buyerEmail.trim()) ||
-    (typeof body.email === "string" && body.email.trim()) ||
-    resolved.buyerEmail ||
-    resolved.attendeeEmail ||
-    (typeof options.userEmail === "string" && options.userEmail.trim()) ||
-    "support@agaseke.com";
+  const email = isAnonymous
+    ? "anonymous@agaseke.me"
+    : (typeof body.buyerEmail === "string" && body.buyerEmail.trim()) ||
+      (typeof body.email === "string" && body.email.trim()) ||
+      resolved.buyerEmail ||
+      resolved.attendeeEmail ||
+      (typeof options.userEmail === "string" && options.userEmail.trim()) ||
+      "support@agaseke.com";
 
   const pesapalUrl = (env.PESAPAL_URL || "").trim().replace(/\/+$/, "");
   const consumerKey = (env.PESAPAL_CONSUMER_KEY || "").trim();
@@ -161,7 +180,7 @@ export async function initiateCardPayment(
       authData = JSON.parse(authRawText) as typeof authData;
     } catch {}
 
-    if (!authRes.ok || authData.error || !authData.token) {
+    if (!authRes.ok || hasPesapalError(authData.error) || !authData.token) {
       console.error("Pesapal auth error:", authRes.status, authRawText);
       await logActivity(env, "error", "payment", "Card pay: Pesapal auth failed", {
         status: authRes.status,
@@ -202,7 +221,7 @@ export async function initiateCardPayment(
         } catch {}
 
         const registeredId = typeof ipnData.ipn_id === "string" ? ipnData.ipn_id.trim() : "";
-        if (ipnRes.ok && !ipnData.error && registeredId) {
+        if (ipnRes.ok && !hasPesapalError(ipnData.error) && registeredId) {
           notificationId = registeredId;
         } else {
           console.warn("Pesapal IPN registration did not return an ID:", ipnRes.status, ipnRawText);
@@ -236,22 +255,26 @@ export async function initiateCardPayment(
       );
     }
 
-    const rawBuyerName =
-      (typeof body.buyerName === "string" && body.buyerName.trim()) ||
-      resolved.buyerName ||
-      "";
+    const rawBuyerName = isAnonymous
+      ? ""
+      : (typeof body.buyerName === "string" && body.buyerName.trim()) ||
+        resolved.buyerName ||
+        "";
     const nameParts = rawBuyerName.split(/\s+/).filter(Boolean);
-    const firstName =
-      (typeof body.firstName === "string" && body.firstName.trim()) ||
-      nameParts[0] ||
-      "Supporter";
-    const lastName =
-      (typeof body.lastName === "string" && body.lastName.trim()) ||
-      (nameParts.length > 1 ? nameParts.slice(1).join(" ") : "Agaseke");
-    const billingPhone =
-      (typeof body.phone === "string" && body.phone.trim()) ||
-      resolved.shippingAddress?.phone ||
-      "";
+    const firstName = isAnonymous
+      ? "Anonymous"
+      : (typeof body.firstName === "string" && body.firstName.trim()) ||
+        nameParts[0] ||
+        "Supporter";
+    const lastName = isAnonymous
+      ? "Supporter"
+      : (typeof body.lastName === "string" && body.lastName.trim()) ||
+        (nameParts.length > 1 ? nameParts.slice(1).join(" ") : "Agaseke");
+    const billingPhone = isAnonymous
+      ? ""
+      : (typeof body.phone === "string" && body.phone.trim()) ||
+        resolved.shippingAddress?.phone ||
+        "";
 
     const payRes = await fetch(
       `${pesapalUrl}/api/Transactions/SubmitOrderRequest`,
@@ -297,7 +320,7 @@ export async function initiateCardPayment(
       payData = JSON.parse(payRawText) as typeof payData;
     } catch {}
 
-    if (!payRes.ok || payData.error || !payData.redirect_url) {
+    if (!payRes.ok || hasPesapalError(payData.error) || !payData.redirect_url) {
       const detail = formatPesapalError(
         payData.error,
         payData.message || payRawText || "Card payment could not be initiated",
@@ -326,12 +349,15 @@ export async function initiateCardPayment(
     }
 
     const now = new Date().toISOString();
-    const resolvedFullName =
-      rawBuyerName ||
-      [firstName, lastName]
-        .filter((part) => part && part !== "Supporter" && part !== "Agaseke")
-        .join(" ")
-        .trim();
+    const resolvedFullName = isAnonymous
+      ? ""
+      : rawBuyerName ||
+        [firstName, lastName]
+          .filter((part) => part && part !== "Supporter" && part !== "Agaseke")
+          .join(" ")
+          .trim();
+    const guestToken = isAnonymous ? generateGuestToken() : undefined;
+    const guestTokenHash = guestToken ? await hashGuestToken(guestToken) : undefined;
     const txFields: Record<string, unknown> = {
       ref: merchantRef,
       orderTrackingId: payData.order_tracking_id || "",
@@ -342,9 +368,16 @@ export async function initiateCardPayment(
       creatorId: resolved.creatorHandle,
       creatorHandle: resolved.creatorHandle,
       creatorUid: resolved.creatorUid,
-      supporterId: uid,
-      buyerId: uid,
-      ...(email && email !== "support@agaseke.com" ? { buyerEmail: email } : {}),
+      supporterId: effectiveUid,
+      buyerId: effectiveUid,
+      ...(isAnonymous ? { anonymous: true } : {}),
+      ...(guestTokenHash ? { guestTokenHash } : {}),
+      ...(!isAnonymous &&
+      email &&
+      email !== "support@agaseke.com" &&
+      email !== "anonymous@agaseke.me"
+        ? { buyerEmail: email }
+        : {}),
       ...(resolvedFullName ? { buyerName: resolvedFullName } : {}),
       ...((resolved.type === "support" || resolved.type === "gift") && resolvedFullName
         ? { supporterName: resolvedFullName }
@@ -380,8 +413,8 @@ export async function initiateCardPayment(
       createdAt: now,
       initiatedAt: now,
       updatedAt: now,
-      initiatedBy: uid,
-      retryPayload: buildRetryPayload(resolved, body),
+      initiatedBy: effectiveUid,
+      retryPayload: buildRetryPayload(resolved, body, isAnonymous),
     };
 
     if (resolved.type === "store") {
@@ -484,6 +517,7 @@ export async function initiateCardPayment(
       ref: merchantRef,
       merchant_reference: merchantRef,
       status: "pending",
+      ...(guestToken ? { guestToken } : {}),
     };
   } catch (error) {
     if (!providerInitiated) {

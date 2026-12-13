@@ -122,7 +122,9 @@ const TX_PROJECTION_FIELDS = [
   "creatorUid",
   "creatorName",
   "supporterId",
+  "buyerId",
   "initiatedBy",
+  "anonymous",
   "supporterName",
   "buyerName",
   "attendeeName",
@@ -155,6 +157,13 @@ function mapNormalizedTransaction(
   const type = toStr(data.type).trim().toLowerCase() || "support";
   const paymentMethod = inferMethod(data, ref);
 
+  const supporterId = toStr(data.supporterId);
+  const buyerId = toStr(data.buyerId);
+  const initiatedBy = toStr(data.initiatedBy);
+  const explicitAnonymous = data.anonymous === true;
+  const primaryUid = supporterId || buyerId || initiatedBy;
+  const anonymous = explicitAnonymous || primaryUid === "anonymous";
+
   return {
     id: doc.id,
     ref,
@@ -171,8 +180,10 @@ function mapNormalizedTransaction(
     creatorId: toStr(data.creatorId) || toStr(data.creatorHandle),
     creatorUid: toStr(data.creatorUid),
     creatorName: toStr(data.creatorName),
-    supporterId: toStr(data.supporterId),
-    initiatedBy: toStr(data.initiatedBy),
+    supporterId,
+    buyerId,
+    initiatedBy,
+    anonymous,
     payerName:
       toStr(data.supporterName) ||
       toStr(data.buyerName) ||
@@ -196,6 +207,17 @@ function mapNormalizedTransaction(
     retryOfRef: toStr(data.retryOfRef),
     redirectUrl: toStr(data.redirectUrl),
   };
+}
+
+type NormalizedTransaction = ReturnType<typeof mapNormalizedTransaction>;
+
+function nonAnonymousPayerUid(tx: Pick<NormalizedTransaction, "anonymous" | "supporterId" | "buyerId" | "initiatedBy">): string {
+  if (tx.anonymous) return "";
+  for (const candidate of [tx.supporterId, tx.buyerId, tx.initiatedBy]) {
+    const clean = candidate.trim();
+    if (clean && clean !== "anonymous") return clean;
+  }
+  return "";
 }
 
 async function resolveCreatorNames(
@@ -227,6 +249,79 @@ async function resolveCreatorNames(
     );
   }
   return nameByHandle;
+}
+
+async function resolveSupporterProfiles(
+  uids: string[],
+): Promise<Record<string, { name: string; email: string }>> {
+  const uniqueUids = [...new Set(uids.map((u) => u.trim()).filter((u) => u && u !== "anonymous"))];
+  const profileByUid: Record<string, { name: string; email: string }> = {};
+  if (uniqueUids.length === 0) return profileByUid;
+
+  const extractProfile = (data: Record<string, unknown> | undefined) => {
+    if (!data) return { name: "", email: "" };
+    const fullName = [toStr(data.firstName).trim(), toStr(data.lastName).trim()]
+      .filter(Boolean)
+      .join(" ");
+    const name =
+      toStr(data.displayName).trim() ||
+      toStr(data.name).trim() ||
+      fullName ||
+      toStr(data.username).trim();
+    const email = toStr(data.email).trim() || toStr(data.contactEmail).trim();
+    return { name, email };
+  };
+
+  for (let i = 0; i < uniqueUids.length; i += 100) {
+    const chunkUids = uniqueUids.slice(i, i + 100);
+    try {
+      const refs = chunkUids.map((uid) => adminDb.collection("profiles").doc(uid));
+      const snaps = await adminDb.getAll(...refs);
+      for (const snap of snaps) {
+        if (!snap.exists) continue;
+        const parsed = extractProfile(snap.data() as Record<string, unknown> | undefined);
+        if (parsed.name || parsed.email) {
+          profileByUid[snap.id] = parsed;
+        }
+      }
+    } catch {
+      await Promise.all(
+        chunkUids.map(async (uid) => {
+          try {
+            const snap = await adminDb.collection("profiles").doc(uid).get();
+            if (!snap.exists) return;
+            const parsed = extractProfile(snap.data() as Record<string, unknown> | undefined);
+            if (parsed.name || parsed.email) {
+              profileByUid[uid] = parsed;
+            }
+          } catch {
+            // ignore missing supporter profile lookup
+          }
+        }),
+      );
+    }
+  }
+
+  return profileByUid;
+}
+
+function applySupporterProfiles(
+  rows: NormalizedTransaction[],
+  profileByUid: Record<string, { name: string; email: string }>,
+): NormalizedTransaction[] {
+  if (Object.keys(profileByUid).length === 0) return rows;
+  return rows.map((tx) => {
+    if (tx.anonymous) return tx;
+    const uid = nonAnonymousPayerUid(tx);
+    if (!uid) return tx;
+    const profile = profileByUid[uid];
+    if (!profile) return tx;
+    return {
+      ...tx,
+      payerName: tx.payerName || profile.name || "",
+      payerEmail: tx.payerEmail || profile.email || "",
+    };
+  });
 }
 
 function selectProjection(
@@ -361,10 +456,17 @@ export async function GET(request: NextRequest) {
           const pageSnap = await selectProjection(orderedQuery, TX_PROJECTION_FIELDS).get();
 
           const pageRows = pageSnap.docs.map((d) => mapNormalizedTransaction(d, nowMs));
-          const nameByHandle = await resolveCreatorNames(
-            pageRows.filter((tx) => !tx.creatorName && tx.creatorId).map((tx) => tx.creatorId),
-          );
-          const transactions = pageRows.map((tx) => ({
+          const supporterUidsToResolve = pageRows
+            .filter((tx) => !tx.payerName || !tx.payerEmail)
+            .map((tx) => nonAnonymousPayerUid(tx))
+            .filter(Boolean);
+          const [nameByHandle, profileByUid] = await Promise.all([
+            resolveCreatorNames(
+              pageRows.filter((tx) => !tx.creatorName && tx.creatorId).map((tx) => tx.creatorId),
+            ),
+            resolveSupporterProfiles(supporterUidsToResolve),
+          ]);
+          const transactions = applySupporterProfiles(pageRows, profileByUid).map((tx) => ({
             ...tx,
             creatorName: tx.creatorName || nameByHandle[tx.creatorId] || "",
           }));
@@ -414,30 +516,46 @@ export async function GET(request: NextRequest) {
 
     normalizedAll.sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
 
-    const filtered = normalizedAll.filter((tx) => {
+    const preFiltered = normalizedAll.filter((tx) => {
       if (statusFilter !== "all" && tx.status !== statusFilter) return false;
       if (typeFilter !== "all" && tx.type !== typeFilter) return false;
       if (methodFilter !== "all" && tx.paymentMethod !== methodFilter) return false;
-      if (search) {
-        const haystack = [
-          tx.ref,
-          tx.providerRef,
-          tx.orderTrackingId,
-          tx.creatorId,
-          tx.creatorName,
-          tx.payerName,
-          tx.payerEmail,
-          tx.phone,
-          tx.productName,
-          tx.supporterId,
-          tx.initiatedBy,
-        ]
-          .join(" ")
-          .toLowerCase();
-        if (!haystack.includes(search)) return false;
-      }
       return true;
     });
+
+    const searchableRows = search
+      ? applySupporterProfiles(
+          preFiltered,
+          await resolveSupporterProfiles(
+            preFiltered
+              .filter((tx) => !tx.payerName || !tx.payerEmail)
+              .map((tx) => nonAnonymousPayerUid(tx))
+              .filter(Boolean),
+          ),
+        )
+      : preFiltered;
+
+    const filtered = search
+      ? searchableRows.filter((tx) => {
+          const haystack = [
+            tx.ref,
+            tx.providerRef,
+            tx.orderTrackingId,
+            tx.creatorId,
+            tx.creatorName,
+            tx.payerName,
+            tx.payerEmail,
+            tx.phone,
+            tx.productName,
+            tx.supporterId,
+            tx.buyerId,
+            tx.initiatedBy,
+          ]
+            .join(" ")
+            .toLowerCase();
+          return haystack.includes(search);
+        })
+      : searchableRows;
 
     const total = filtered.length;
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -445,11 +563,21 @@ export async function GET(request: NextRequest) {
     const start = (safePage - 1) * pageSize;
     const pageRows = filtered.slice(start, start + pageSize);
 
-    const nameByHandle = await resolveCreatorNames(
-      pageRows.filter((tx) => !tx.creatorName && tx.creatorId).map((tx) => tx.creatorId),
-    );
+    const supporterUidsToResolve = search
+      ? []
+      : pageRows
+          .filter((tx) => !tx.payerName || !tx.payerEmail)
+          .map((tx) => nonAnonymousPayerUid(tx))
+          .filter(Boolean);
 
-    const transactions = pageRows.map((tx) => ({
+    const [nameByHandle, profileByUid] = await Promise.all([
+      resolveCreatorNames(
+        pageRows.filter((tx) => !tx.creatorName && tx.creatorId).map((tx) => tx.creatorId),
+      ),
+      resolveSupporterProfiles(supporterUidsToResolve),
+    ]);
+
+    const transactions = applySupporterProfiles(pageRows, profileByUid).map((tx) => ({
       ...tx,
       creatorName: tx.creatorName || nameByHandle[tx.creatorId] || "",
     }));

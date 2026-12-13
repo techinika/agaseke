@@ -1,4 +1,4 @@
-import { requireAuth } from "./auth";
+import { optionalAuth, requireAuth, unauthorized } from "./auth";
 import { corsHeaders } from "./cors";
 import { handleHealthRequest } from "./health";
 import {
@@ -19,9 +19,9 @@ import {
   handlePaypackWebhook,
   handlePesapalIPN,
 } from "./services/webhooks";
-import { PaymentRequestError } from "./services/pricing";
+import { PaymentRequestError, resolveRequestedType } from "./services/pricing";
 import { WebhookError } from "./services/webhookVerify";
-import { getUserTransactions } from "./services/transactions";
+import { getPublicTransactionStatus, getUserTransactions } from "./services/transactions";
 import { cancelTransaction, retryTransaction, RetryError } from "./services/retry";
 import { logActivity } from "./logger";
 import { checkRateLimit } from "./rateLimit";
@@ -191,27 +191,117 @@ export default {
         }
 
         if (path === "/api/payments/webhooks/pesapal" && request.method === "GET") {
-          const orderTrackingId = url.searchParams.get("OrderTrackingId") || "";
-          const orderMerchantReference = url.searchParams.get("OrderMerchantReference") || "";
-          const orderNotificationType = url.searchParams.get("OrderNotificationType") || "";
+          const getParam = (...keys: string[]): string => {
+            for (const key of keys) {
+              const v = url.searchParams.get(key);
+              if (v && v.trim()) return v.trim();
+            }
+            for (const [k, v] of url.searchParams.entries()) {
+              if (keys.some((target) => target.toLowerCase() === k.toLowerCase()) && v.trim()) {
+                return v.trim();
+              }
+            }
+            return "";
+          };
+          const orderTrackingId = getParam("OrderTrackingId", "orderTrackingId", "order_tracking_id");
+          const orderMerchantReference = getParam(
+            "OrderMerchantReference",
+            "orderMerchantReference",
+            "order_merchant_reference",
+          );
+          const orderNotificationType = getParam(
+            "OrderNotificationType",
+            "orderNotificationType",
+            "order_notification_type",
+          );
           if (!orderTrackingId && !orderMerchantReference && !orderNotificationType) {
             return json({ ok: true, service: "agaseke-payments", endpoint: "pesapal-ipn" }, 200, origin);
           }
           const limited = isRateLimited(request, 20, 60000);
           if (limited) return limited;
+          console.log("[pesapal-ipn] received", {
+            method: request.method,
+            path,
+            orderNotificationType,
+            trackingIdPresent: Boolean(orderTrackingId),
+            merchantRefPresent: Boolean(orderMerchantReference),
+          });
           const result = await handlePesapalIPN(env, {
             OrderTrackingId: orderTrackingId,
             OrderMerchantReference: orderMerchantReference,
             OrderNotificationType: orderNotificationType,
           });
+          console.log("[pesapal-ipn] completed", result);
           return json(result, 200, origin);
         }
 
         if (path === "/api/payments/webhooks/pesapal" && request.method === "POST") {
           const limited = isRateLimited(request, 20, 60000);
           if (limited) return limited;
-          const body = (await request.json()) as PesapalIPNPayload;
-          const result = await handlePesapalIPN(env, body);
+
+          const getQueryParam = (...keys: string[]): string => {
+            for (const [k, v] of url.searchParams.entries()) {
+              if (keys.some((target) => target.toLowerCase() === k.toLowerCase()) && v.trim()) {
+                return v.trim();
+              }
+            }
+            return "";
+          };
+
+          const rawBody = await request.text();
+          let parsed: Record<string, unknown> = {};
+          if (rawBody.trim()) {
+            try {
+              const candidate = JSON.parse(rawBody) as unknown;
+              if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+                throw new WebhookError("INVALID_PAYLOAD", "Invalid Pesapal webhook payload", 400);
+              }
+              parsed = candidate as Record<string, unknown>;
+            } catch (parseErr) {
+              if (parseErr instanceof WebhookError) throw parseErr;
+              const qsTracking = getQueryParam("OrderTrackingId", "orderTrackingId", "order_tracking_id");
+              const qsRef = getQueryParam(
+                "OrderMerchantReference",
+                "orderMerchantReference",
+                "order_merchant_reference",
+              );
+              if (!qsTracking && !qsRef) {
+                throw new WebhookError("INVALID_PAYLOAD", "Invalid Pesapal webhook JSON", 400);
+              }
+            }
+          }
+
+          const pickField = (keys: string[]): string => {
+            for (const key of keys) {
+              const val = parsed[key];
+              if (typeof val === "string" && val.trim()) return val.trim();
+            }
+            return getQueryParam(...keys);
+          };
+
+          const normalizedPayload: PesapalIPNPayload = {
+            OrderTrackingId: pickField(["OrderTrackingId", "orderTrackingId", "order_tracking_id"]),
+            OrderMerchantReference: pickField([
+              "OrderMerchantReference",
+              "orderMerchantReference",
+              "order_merchant_reference",
+            ]),
+            OrderNotificationType: pickField([
+              "OrderNotificationType",
+              "orderNotificationType",
+              "order_notification_type",
+            ]),
+          };
+
+          console.log("[pesapal-ipn] received", {
+            method: request.method,
+            path,
+            orderNotificationType: normalizedPayload.OrderNotificationType,
+            trackingIdPresent: Boolean(normalizedPayload.OrderTrackingId),
+            merchantRefPresent: Boolean(normalizedPayload.OrderMerchantReference),
+          });
+          const result = await handlePesapalIPN(env, normalizedPayload);
+          console.log("[pesapal-ipn] completed", result);
           return json(result, 200, origin);
         }
 
@@ -228,6 +318,25 @@ export default {
           const limit = Number(url.searchParams.get("limit")) || 20;
           const offset = Number(url.searchParams.get("offset")) || 0;
           const result = await getUserTransactions(env, auth.uid, limit, offset);
+          return json(result, 200, origin);
+        }
+
+        if (path === "/api/payments/transactions/status" && request.method === "GET") {
+          const limited = isRateLimited(
+            request,
+            60,
+            60000,
+            `status:${getClientIp(request)}`,
+          );
+          if (limited) return limited;
+          const ref = (url.searchParams.get("ref") || "").trim();
+          if (!/^[A-Za-z0-9._:-]{8,128}$/.test(ref)) {
+            return json({ error: "Valid transaction reference is required" }, 400, origin);
+          }
+          const result = await getPublicTransactionStatus(env, ref);
+          if (!result) {
+            return json({ error: "Transaction not found" }, 404, origin);
+          }
           return json(result, 200, origin);
         }
 
@@ -305,6 +414,101 @@ export default {
           return json(result, 200, origin);
         }
 
+        if (path === "/api/payments/momo/initiate") {
+          const maybeAuth = await optionalAuth(
+            request,
+            env.FIREBASE_API_KEY,
+            env.FIREBASE_PROJECT_ID,
+          );
+          if (maybeAuth instanceof Response) return maybeAuth;
+          const body = await parseJsonBody<InitRequest>(request);
+          const requestedType = resolveRequestedType(
+            body as unknown as Record<string, unknown>,
+          );
+          if (!maybeAuth && requestedType !== "support" && requestedType !== "gift") {
+            return unauthorized(origin, "Authentication required for this payment type");
+          }
+          const callerUid = maybeAuth ? maybeAuth.uid : "anonymous";
+          const rateIdentity = maybeAuth
+            ? `${maybeAuth.uid}:${getClientIp(request)}`
+            : `anon:${getClientIp(request)}`;
+          const limited = isRateLimited(request, 10, 60000, rateIdentity);
+          if (limited) return limited;
+          const result = await initiateMomoPayment(
+            env,
+            body,
+            callerUid,
+            request.headers.get("idempotency-key") ?? undefined,
+            { userEmail: maybeAuth?.email ?? null },
+          );
+          return json(result, 200, origin);
+        }
+
+        if (path === "/api/payments/card/initiate") {
+          const maybeAuth = await optionalAuth(
+            request,
+            env.FIREBASE_API_KEY,
+            env.FIREBASE_PROJECT_ID,
+          );
+          if (maybeAuth instanceof Response) return maybeAuth;
+          const body = await parseJsonBody<InitRequest>(request);
+          const requestedType = resolveRequestedType(
+            body as unknown as Record<string, unknown>,
+          );
+          if (!maybeAuth && requestedType !== "support" && requestedType !== "gift") {
+            return unauthorized(origin, "Authentication required for this payment type");
+          }
+          const callerUid = maybeAuth ? maybeAuth.uid : "anonymous";
+          const rateIdentity = maybeAuth
+            ? `${maybeAuth.uid}:${getClientIp(request)}`
+            : `anon:${getClientIp(request)}`;
+          const limited = isRateLimited(request, 10, 60000, rateIdentity);
+          if (limited) return limited;
+          const result = await initiateCardPayment(
+            env,
+            body,
+            callerUid,
+            request.headers.get("idempotency-key") ?? undefined,
+            { requestOrigin: origin, userEmail: maybeAuth?.email ?? null },
+          );
+          return json(result, 200, origin);
+        }
+
+        if (path === "/api/payments/transactions/cancel") {
+          const maybeAuth = await optionalAuth(
+            request,
+            env.FIREBASE_API_KEY,
+            env.FIREBASE_PROJECT_ID,
+          );
+          if (maybeAuth instanceof Response) return maybeAuth;
+          const body = await parseJsonBody<{ ref?: string; guestToken?: string }>(request);
+          const guestToken =
+            typeof body.guestToken === "string" ? body.guestToken.trim() : "";
+          if (!maybeAuth && !guestToken) {
+            return unauthorized(origin, "Authentication required");
+          }
+          const rateIdentity = maybeAuth
+            ? `${maybeAuth.uid}:${getClientIp(request)}`
+            : `anon:${getClientIp(request)}`;
+          const limited = isRateLimited(request, 20, 60000, rateIdentity);
+          if (limited) return limited;
+          try {
+            const result = await cancelTransaction(
+              env,
+              maybeAuth?.uid || "anonymous",
+              body.ref || "",
+              maybeAuth?.email ?? null,
+              guestToken,
+            );
+            return json(result, 200, origin);
+          } catch (err) {
+            if (err instanceof RetryError) {
+              return json({ error: err.message }, err.statusCode, origin);
+            }
+            throw err;
+          }
+        }
+
         const auth = await requireAuth(request, env.FIREBASE_API_KEY, env.FIREBASE_PROJECT_ID);
         if (auth instanceof Response) return auth;
 
@@ -341,44 +545,6 @@ export default {
             200,
             origin,
           );
-        }
-
-        if (path === "/api/payments/momo/initiate") {
-          const limited = isRateLimited(
-            request,
-            10,
-            60000,
-            `${auth.uid}:${getClientIp(request)}`,
-          );
-          if (limited) return limited;
-          const body = await parseJsonBody<InitRequest>(request);
-          const result = await initiateMomoPayment(
-            env,
-            body,
-            auth.uid,
-            request.headers.get("idempotency-key") ?? undefined,
-            { userEmail: auth.email },
-          );
-          return json(result, 200, origin);
-        }
-
-        if (path === "/api/payments/card/initiate") {
-          const limited = isRateLimited(
-            request,
-            10,
-            60000,
-            `${auth.uid}:${getClientIp(request)}`,
-          );
-          if (limited) return limited;
-          const body = await parseJsonBody<InitRequest>(request);
-          const result = await initiateCardPayment(
-            env,
-            body,
-            auth.uid,
-            request.headers.get("idempotency-key") ?? undefined,
-            { requestOrigin: origin, userEmail: auth.email },
-          );
-          return json(result, 200, origin);
         }
 
         if (path === "/api/payments/transactions/retry") {
@@ -421,31 +587,6 @@ export default {
               requestOrigin: origin,
               userEmail: auth.email,
             });
-            return json(result, 200, origin);
-          } catch (err) {
-            if (err instanceof RetryError) {
-              return json({ error: err.message }, err.statusCode, origin);
-            }
-            throw err;
-          }
-        }
-
-        if (path === "/api/payments/transactions/cancel") {
-          const limited = isRateLimited(
-            request,
-            20,
-            60000,
-            `${auth.uid}:${getClientIp(request)}`,
-          );
-          if (limited) return limited;
-          const body = await parseJsonBody<{ ref?: string }>(request);
-          try {
-            const result = await cancelTransaction(
-              env,
-              auth.uid,
-              body.ref || "",
-              auth.email,
-            );
             return json(result, 200, origin);
           } catch (err) {
             if (err instanceof RetryError) {

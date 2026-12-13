@@ -14,7 +14,7 @@ export const DEFAULT_CREATOR_SHARE = 0.9;
  * endpoint from docs/RULES_FOLLOWUP.md are live.
  */
 export const GUEST_CHECKOUT_ENABLED =
-  process.env.NEXT_PUBLIC_SUPPORT_GUEST_CHECKOUT === "1";
+  process.env.NEXT_PUBLIC_SUPPORT_GUEST_CHECKOUT !== "0";
 
 export const SUPPORT_LAST_KEY = "agaseke:support:last";
 export const SUPPORT_PENDING_KEY = "agaseke:support:pending";
@@ -26,6 +26,7 @@ export const DEFAULT_DRAFT: SupportDraft = {
   method: "momo",
   network: "MTN",
   phone: "",
+  anonymous: false,
 };
 
 export const MOBILE_NETWORKS: {

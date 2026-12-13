@@ -193,8 +193,9 @@ export function SupportModal({
         creatorHandle: creatorId,
         amount: numericAmount,
         phone: cleanedPhone,
-        email: currentUser?.email || undefined,
-        buyerName: currentUser?.displayName || undefined,
+        ...(currentUser?.email ? { email: currentUser.email } : {}),
+        ...(currentUser?.displayName ? { buyerName: currentUser.displayName } : {}),
+        ...(!currentUser ? { anonymous: true } : {}),
         message: message ?? "",
         currency: selectedCurrency,
         idempotencyKey: crypto.randomUUID(),
@@ -237,9 +238,14 @@ export function SupportModal({
         type: "support",
         creatorHandle: creatorId,
         amount: numericAmount,
-        email: currentUser?.email || "supporter@agaseke.me",
-        firstName: currentUser?.displayName?.split(" ")[0] || "Supporter",
-        lastName: currentUser?.displayName?.split(" ")[1] || "Agaseke",
+        ...(currentUser?.email ? { email: currentUser.email } : {}),
+        ...(currentUser?.displayName?.split(" ")[0]
+          ? { firstName: currentUser.displayName.split(" ")[0] }
+          : {}),
+        ...(currentUser?.displayName?.split(" ")[1]
+          ? { lastName: currentUser.displayName.split(" ")[1] }
+          : {}),
+        ...(!currentUser ? { anonymous: true } : {}),
         message: message.trim() || "",
         currency: selectedCurrency,
         idempotencyKey: crypto.randomUUID(),

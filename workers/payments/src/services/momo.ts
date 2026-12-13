@@ -12,6 +12,7 @@ import {
   buildRetryPayload,
   finishAttempt,
 } from "./initiate";
+import { generateGuestToken, hashGuestToken } from "./guestToken";
 
 function normalizeMomoPhone(raw: unknown): string {
   const input = typeof raw === "string" ? raw.trim() : "";
@@ -68,11 +69,16 @@ export async function initiateMomoPayment(
     );
   }
 
+  const isAnonymous =
+    (resolved.type === "support" || resolved.type === "gift") &&
+    (uid === "anonymous" || Boolean(body.anonymous));
+  const effectiveUid = isAnonymous ? "anonymous" : uid;
+
   const attempt = await beginIdempotentAttempt(
     env,
     resolved,
     body,
-    uid,
+    effectiveUid,
     idempotencyKey,
   );
 
@@ -187,23 +193,28 @@ export async function initiateMomoPayment(
       );
     }
 
-    const rawBuyerEmail =
-      (typeof body.buyerEmail === "string" && body.buyerEmail.trim()) ||
-      (typeof body.email === "string" && body.email.trim()) ||
-      resolved.buyerEmail ||
-      resolved.attendeeEmail ||
-      (typeof options.userEmail === "string" && options.userEmail.trim()) ||
-      "";
-    const rawBuyerName =
-      (typeof body.buyerName === "string" && body.buyerName.trim()) ||
-      [
-        typeof body.firstName === "string" ? body.firstName.trim() : "",
-        typeof body.lastName === "string" ? body.lastName.trim() : "",
-      ]
-        .filter(Boolean)
-        .join(" ") ||
-      resolved.buyerName ||
-      "";
+    const rawBuyerEmail = isAnonymous
+      ? ""
+      : (typeof body.buyerEmail === "string" && body.buyerEmail.trim()) ||
+        (typeof body.email === "string" && body.email.trim()) ||
+        resolved.buyerEmail ||
+        resolved.attendeeEmail ||
+        (typeof options.userEmail === "string" && options.userEmail.trim()) ||
+        "";
+    const rawBuyerName = isAnonymous
+      ? ""
+      : (typeof body.buyerName === "string" && body.buyerName.trim()) ||
+        [
+          typeof body.firstName === "string" ? body.firstName.trim() : "",
+          typeof body.lastName === "string" ? body.lastName.trim() : "",
+        ]
+          .filter(Boolean)
+          .join(" ") ||
+        resolved.buyerName ||
+        "";
+
+    const guestToken = isAnonymous ? generateGuestToken() : undefined;
+    const guestTokenHash = guestToken ? await hashGuestToken(guestToken) : undefined;
 
     const now = new Date().toISOString();
     const txFields: Record<string, unknown> = {
@@ -214,8 +225,10 @@ export async function initiateMomoPayment(
       creatorId: resolved.creatorHandle,
       creatorHandle: resolved.creatorHandle,
       creatorUid: resolved.creatorUid,
-      supporterId: uid,
-      buyerId: uid,
+      supporterId: effectiveUid,
+      buyerId: effectiveUid,
+      ...(isAnonymous ? { anonymous: true } : {}),
+      ...(guestTokenHash ? { guestTokenHash } : {}),
       ...(rawBuyerEmail ? { buyerEmail: rawBuyerEmail } : {}),
       ...(rawBuyerName ? { buyerName: rawBuyerName } : {}),
       ...((resolved.type === "support" || resolved.type === "gift") && rawBuyerName
@@ -252,8 +265,8 @@ export async function initiateMomoPayment(
       createdAt: now,
       initiatedAt: now,
       updatedAt: now,
-      initiatedBy: uid,
-      retryPayload: buildRetryPayload(resolved, body),
+      initiatedBy: effectiveUid,
+      retryPayload: buildRetryPayload(resolved, body, isAnonymous),
     };
 
     if (resolved.type === "store") {
@@ -343,7 +356,11 @@ export async function initiateMomoPayment(
       "/admin/payouts",
     ).catch(() => {});
 
-    return { ref: payData.ref, status: "pending" };
+    return {
+      ref: payData.ref,
+      status: "pending",
+      ...(guestToken ? { guestToken } : {}),
+    };
   } catch (error) {
     if (!providerInitiated) {
       await abortAttempt(env, attempt.key, error).catch(() => {});

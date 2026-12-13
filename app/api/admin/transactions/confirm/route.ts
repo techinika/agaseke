@@ -114,6 +114,7 @@ async function applySupportDirectly(params: {
   const supporterId = typeof txData.supporterId === "string" ? txData.supporterId : undefined;
   const isSignedInSupporter = Boolean(supporterId && supporterId !== "anonymous");
   const isAnonymous = !isSignedInSupporter || Boolean(txData.anonymous);
+  const recordSupporterIdentity = isSignedInSupporter && !isAnonymous;
   const rawSupporterName = String(
     txData.supporterName || txData.buyerName || "",
   ).trim();
@@ -163,13 +164,15 @@ async function applySupportDirectly(params: {
     tx.set(
       adminDb
         .collection("supportedCreators")
-        .doc(`${safeRef}_${isSignedInSupporter ? "support" : "anon"}`),
+        .doc(`${safeRef}_${recordSupporterIdentity ? "support" : "anon"}`),
       {
         creatorId,
         amount: creditedTotal,
-        supporterId: isSignedInSupporter ? supporterId : null,
-        supporterPhoneNumber: String(txData.phone || ""),
-        ...(rawSupporterName && !isAnonymous ? { supporterName: rawSupporterName } : {}),
+        supporterId: recordSupporterIdentity ? supporterId : null,
+        supporterPhoneNumber: recordSupporterIdentity ? String(txData.phone || "") : "",
+        ...(rawSupporterName && recordSupporterIdentity
+          ? { supporterName: rawSupporterName }
+          : {}),
         anonymous: isAnonymous,
         ...(rawMessage ? { message: rawMessage } : {}),
         txRef: paymentRef,
@@ -185,7 +188,7 @@ async function applySupportDirectly(params: {
         [earningsField]: FieldValue.increment(creatorAmount),
         [payoutField]: FieldValue.increment(creatorAmount),
         totalSupporters: FieldValue.increment(1),
-        ...(isSignedInSupporter && supporterId
+        ...(recordSupporterIdentity && supporterId
           ? { supporterUids: { [supporterId]: true } }
           : {}),
       },
@@ -213,7 +216,7 @@ async function applySupportDirectly(params: {
       }
     }
 
-    if (isSignedInSupporter && supporterId) {
+    if (recordSupporterIdentity && supporterId) {
       tx.set(
         adminDb.collection("profiles").doc(supporterId),
         {
@@ -287,7 +290,7 @@ async function applySupportDirectly(params: {
   }
 
   const thankYouEnabled = creatorData?.supportThankYouEnabled !== false;
-  if (isSignedInSupporter && !isAnonymous && thankYouEnabled) {
+  if (recordSupporterIdentity && thankYouEnabled) {
     let supporterEmail =
       typeof txData.buyerEmail === "string" && txData.buyerEmail.trim()
         ? txData.buyerEmail.trim()

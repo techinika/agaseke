@@ -77,19 +77,22 @@ export async function handleSupportCallback(
   const supporterId = txData.supporterId as string | undefined;
   const isSignedInSupporter = Boolean(supporterId && supporterId !== "anonymous");
   const isAnonymous = !isSignedInSupporter || Boolean(txData.anonymous);
+  const recordSupporterIdentity = isSignedInSupporter && !isAnonymous;
   const rawSupporterName = String(txData.supporterName || txData.buyerName || "").trim();
   const rawMessage = String(txData.message || "").trim();
 
   documents.push({
-    path: `supportedCreators/${safeRef}_${isSignedInSupporter ? "support" : "anon"}`,
+    path: `supportedCreators/${safeRef}_${recordSupporterIdentity ? "support" : "anon"}`,
     fields: {
       creatorId: { stringValue: txData.creatorId as string },
       amount: currencyNumberField(creditedTotal, currency),
-      supporterId: isSignedInSupporter
+      supporterId: recordSupporterIdentity
         ? { stringValue: supporterId as string }
         : { nullValue: null },
-      supporterPhoneNumber: { stringValue: (txData.phone as string) || "" },
-      ...(rawSupporterName && !isAnonymous
+      supporterPhoneNumber: {
+        stringValue: recordSupporterIdentity ? (txData.phone as string) || "" : "",
+      },
+      ...(rawSupporterName && recordSupporterIdentity
         ? { supporterName: { stringValue: rawSupporterName } }
         : {}),
       anonymous: { booleanValue: isAnonymous },
@@ -119,7 +122,7 @@ export async function handleSupportCallback(
     });
   }
 
-  if (supporterId && supporterId !== "anonymous") {
+  if (recordSupporterIdentity && supporterId) {
     increments.push({
       path: `profiles/${supporterId}`,
       fields: { totalSupport: creditedTotal, totalSupportedCreators: 1 },
@@ -188,7 +191,7 @@ export async function handleSupportCallback(
     throw new Error(`Support payment credit commit failed for ref=${paymentRef}`);
   }
 
-  if (supporterId && supporterId !== "anonymous") {
+  if (recordSupporterIdentity && supporterId) {
     await firestorePatch(env, `creators/${txData.creatorId}`, {
       [`supporterUids.${supporterId}`]: { booleanValue: true },
     });
@@ -265,7 +268,7 @@ export async function handleSupportCallback(
       }
 
       const thankYouEnabled = parsedCreator?.supportThankYouEnabled !== false;
-      if (isSignedInSupporter && !isAnonymous && thankYouEnabled && txData.creatorId) {
+      if (recordSupporterIdentity && thankYouEnabled && txData.creatorId) {
         let supporterEmail =
           typeof txData.buyerEmail === "string" && txData.buyerEmail.trim()
             ? txData.buyerEmail.trim()
@@ -373,7 +376,7 @@ export async function handleSupportCallback(
     amount: creditedTotal,
     creatorShare: creatorAmount,
     paymentMethod,
-    supporter: supporterId || "anonymous",
+    supporter: recordSupporterIdentity ? supporterId : "anonymous",
   });
 
   return { received: true };

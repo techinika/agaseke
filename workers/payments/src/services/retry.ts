@@ -9,6 +9,7 @@ import {
 import { initiateMomoPayment } from "./momo";
 import { initiateCardPayment } from "./card";
 import { isCurrencySupportedByMethod } from "../money/rails";
+import { verifyGuestTokenHash } from "./guestToken";
 
 export class RetryError extends Error {
   statusCode: number;
@@ -409,6 +410,7 @@ export async function cancelTransaction(
   uid: string,
   ref: string,
   userEmail?: string | null,
+  guestToken?: string | null,
 ): Promise<{ ref: string; status: "cancelled" }> {
   const cleanRef = toString(ref).trim();
   if (!cleanRef) throw new RetryError("Transaction reference is required", 400);
@@ -428,7 +430,14 @@ export async function cancelTransaction(
   const docId = extractDocId(doc.name);
   const tx = convertFromFields(doc.fields);
 
-  if (!isTransactionOwner(tx, uid, userEmail)) {
+  const isSignedInCaller = isNonEmptyUid(uid);
+  const signedInOwner = isSignedInCaller && isTransactionOwner(tx, uid, userEmail);
+  const guestOwner =
+    !signedInOwner &&
+    (toString(tx.supporterId) === "anonymous" || Boolean(tx.anonymous)) &&
+    (await verifyGuestTokenHash(guestToken, toString(tx.guestTokenHash)));
+
+  if (!signedInOwner && !guestOwner) {
     throw new RetryError("You can only cancel your own transactions", 403);
   }
 

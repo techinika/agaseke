@@ -117,7 +117,11 @@ export default function AdminComms({ embedded = false }: { embedded?: boolean } 
           console.error("Archive log error:", archiveErr);
         }
 
-        toast.success(`Broadcast sent to ${recipients.length} users.`);
+        toast.success(
+          res.queued
+            ? `Broadcast queued for ${recipients.length} users.`
+            : `Broadcast sent to ${recipients.length} users.`,
+        );
         setSubject("");
         setHtmlMessage("");
         setCtaText("");

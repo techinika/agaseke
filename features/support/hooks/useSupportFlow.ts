@@ -81,9 +81,11 @@ interface InitialFlowState {
   method: SupportMethod;
   network: MobileNetwork;
   phone: string;
+  anonymous: boolean;
   step: SupportStep;
   status: SupportStatus;
   reference: string | null;
+  guestToken: string | null;
   cardRedirectUrl: string | null;
   waitingLong: boolean;
 }
@@ -103,9 +105,11 @@ function computeInitialState(
       method: pending.method,
       network: "MTN",
       phone: "",
+      anonymous: Boolean(pending.anonymous),
       step: "status",
       status: "waiting",
       reference: pending.reference,
+      guestToken: pending.guestToken ?? null,
       cardRedirectUrl: pending.redirectUrl ?? null,
       waitingLong: Date.now() - pending.createdAt > WAITING_HINT_MS,
     };
@@ -119,9 +123,11 @@ function computeInitialState(
       method: draft.method,
       network: draft.network,
       phone: draft.phone,
+      anonymous: Boolean(draft.anonymous),
       step: "pay",
       status: "idle",
       reference: null,
+      guestToken: null,
       cardRedirectUrl: null,
       waitingLong: false,
     };
@@ -134,9 +140,11 @@ function computeInitialState(
     method: last?.method ?? "momo",
     network: "MTN",
     phone: "",
+    anonymous: false,
     step: "amount",
     status: "idle",
     reference: null,
+    guestToken: null,
     cardRedirectUrl: null,
     waitingLong: false,
   };
@@ -163,8 +171,10 @@ export function useSupportFlow({
   const [method, setMethod] = useState<SupportMethod>(initial.method);
   const [network, setNetwork] = useState<MobileNetwork>(initial.network);
   const [phone, setPhone] = useState(initial.phone);
+  const [anonymous, setAnonymous] = useState<boolean>(initial.anonymous);
   const [error, setError] = useState<string | null>(null);
   const [reference, setReference] = useState<string | null>(initial.reference);
+  const [guestToken, setGuestToken] = useState<string | null>(initial.guestToken);
   const [cardRedirectUrl, setCardRedirectUrl] = useState<string | null>(
     initial.cardRedirectUrl,
   );
@@ -174,6 +184,7 @@ export function useSupportFlow({
   const [checking, setChecking] = useState(false);
   const [checkHint, setCheckHint] = useState<string | null>(null);
   const [waitingLong, setWaitingLong] = useState(initial.waitingLong);
+  const isAnonymous = !isLoggedIn || anonymous;
 
   const submittingRef = useRef(false);
   const settledRef = useRef(false);
@@ -288,6 +299,10 @@ export function useSupportFlow({
       }, POLL_INTERVAL_MS);
     };
 
+    if (!isLoggedIn) {
+      startPolling();
+    }
+
     const unsubscribe = watchSupportTransaction(reference, applyTransaction, () =>
       startPolling(),
     );
@@ -296,7 +311,7 @@ export function useSupportFlow({
       unsubscribe();
       if (pollTimer) clearInterval(pollTimer);
     };
-  }, [open, status, reference, applyTransaction]);
+  }, [open, status, reference, isLoggedIn, applyTransaction]);
 
   const goToPay = useCallback(() => {
     setError(null);
@@ -332,7 +347,7 @@ export function useSupportFlow({
   const pay = useCallback(async () => {
     if (submittingRef.current) return;
 
-    if (!isLoggedIn) {
+    if (!isLoggedIn && !GUEST_CHECKOUT_ENABLED) {
       setError(t("support.guest.signInToPay"));
       return;
     }
@@ -361,7 +376,8 @@ export function useSupportFlow({
       phone: normalizePhoneForSubmit(phone),
       message,
       idempotencyKey: keyRef.current,
-      user,
+      user: isAnonymous ? null : user,
+      anonymous: isAnonymous,
     };
 
     try {
@@ -375,9 +391,12 @@ export function useSupportFlow({
           method: "card",
           createdAt: Date.now(),
           redirectUrl: result.redirectUrl,
+          anonymous: isAnonymous,
+          ...(result.guestToken ? { guestToken: result.guestToken } : {}),
         };
         savePendingSupport(pending);
         setReference(result.ref);
+        setGuestToken(result.guestToken ?? null);
         setCardRedirectUrl(result.redirectUrl);
         setStatus("waiting");
         setStep("status");
@@ -393,8 +412,11 @@ export function useSupportFlow({
         currency: config.currency,
         method: "momo",
         createdAt: Date.now(),
+        anonymous: isAnonymous,
+        ...(result.guestToken ? { guestToken: result.guestToken } : {}),
       });
       setReference(result.ref);
+      setGuestToken(result.guestToken ?? null);
       setStatus("waiting");
       setStep("status");
     } catch (caught) {
@@ -411,6 +433,7 @@ export function useSupportFlow({
     breakdown.total,
     config.currency,
     creator.handle,
+    isAnonymous,
     isLoggedIn,
     message,
     method,
@@ -426,6 +449,7 @@ export function useSupportFlow({
     setStatus("idle");
     setError(null);
     setReference(null);
+    setGuestToken(null);
     setCardRedirectUrl(null);
     setWaitingLong(false);
     clearPendingSupport();
@@ -437,7 +461,7 @@ export function useSupportFlow({
     setCancelling(true);
     try {
       if (reference) {
-        await cancelTransaction(reference);
+        await cancelTransaction(reference, guestToken ?? undefined);
       }
       settledRef.current = true;
       keyRef.current = newKey();
@@ -445,6 +469,7 @@ export function useSupportFlow({
       setStatus("idle");
       setError(null);
       setReference(null);
+      setGuestToken(null);
       setCardRedirectUrl(null);
       setWaitingLong(false);
       setCheckHint(null);
@@ -455,7 +480,7 @@ export function useSupportFlow({
     } finally {
       if (mountedRef.current) setCancelling(false);
     }
-  }, [cancelling, reference]);
+  }, [cancelling, guestToken, reference]);
 
   const checkNow = useCallback(async () => {
     if (!reference || checking) return;
@@ -489,6 +514,7 @@ export function useSupportFlow({
       method,
       network,
       phone,
+      anonymous,
     };
     saveSupportDraft(creator.handle, draft);
 
@@ -502,7 +528,7 @@ export function useSupportFlow({
     } finally {
       if (mountedRef.current) setSigningIn(false);
     }
-  }, [amount, creator.handle, message, method, network, phone, signingIn]);
+  }, [amount, anonymous, creator.handle, message, method, network, phone, signingIn]);
 
   const close = useCallback(() => {
     onClose();
@@ -517,6 +543,8 @@ export function useSupportFlow({
     method,
     network,
     phone,
+    anonymous,
+    isAnonymous,
     error,
     reference,
     cardRedirectUrl,
@@ -539,6 +567,7 @@ export function useSupportFlow({
     chooseMethod,
     setPhone: updatePhone,
     setNetwork,
+    setAnonymous,
     goToPay,
     backToAmount,
     pay,

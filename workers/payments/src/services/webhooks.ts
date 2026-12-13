@@ -840,6 +840,33 @@ export async function confirmTransactionManually(
   };
 }
 
+interface PesapalApiErrorShape {
+  error_type?: string | null;
+  type?: string | null;
+  code?: string | null;
+  message?: string | null;
+}
+
+function hasPesapalApiError(err: unknown): err is PesapalApiErrorShape {
+  if (!err || typeof err !== "object") return Boolean(err);
+  const rec = err as Record<string, unknown>;
+  return Boolean(
+    (typeof rec.code === "string" && rec.code.trim()) ||
+    (typeof rec.message === "string" && rec.message.trim()) ||
+    (typeof rec.error_type === "string" && rec.error_type.trim()) ||
+    (typeof rec.type === "string" && rec.type.trim()),
+  );
+}
+
+function formatPesapalApiError(err: unknown, fallback: string): string {
+  if (!err || typeof err !== "object") return fallback;
+  const rec = err as Record<string, unknown>;
+  const msg = typeof rec.message === "string" ? rec.message.trim() : "";
+  const code = typeof rec.code === "string" ? rec.code.trim() : "";
+  if (msg && code) return `${msg} (${code})`;
+  return msg || code || fallback;
+}
+
 export async function handlePesapalIPN(
   env: Env,
   body: PesapalIPNPayload,
@@ -849,11 +876,21 @@ export async function handlePesapalIPN(
   orderMerchantReference: string;
   status: number;
 }> {
-  const { OrderTrackingId, OrderMerchantReference, OrderNotificationType } = body;
+  const OrderTrackingId =
+    typeof body.OrderTrackingId === "string" ? body.OrderTrackingId.trim() : "";
+  const OrderMerchantReference =
+    typeof body.OrderMerchantReference === "string" ? body.OrderMerchantReference.trim() : "";
+  const rawNotificationType =
+    typeof body.OrderNotificationType === "string" ? body.OrderNotificationType.trim() : "";
+  const OrderNotificationType = rawNotificationType.toUpperCase();
 
   if (OrderNotificationType !== "IPNCHANGE") {
+    console.log("[pesapal-ipn] ignored notification type", {
+      orderNotificationType: rawNotificationType,
+      orderMerchantReference: OrderMerchantReference || undefined,
+    });
     return {
-      orderNotificationType: OrderNotificationType,
+      orderNotificationType: rawNotificationType,
       orderTrackingId: OrderTrackingId,
       orderMerchantReference: OrderMerchantReference,
       status: 200,
@@ -861,6 +898,10 @@ export async function handlePesapalIPN(
   }
 
   if (!OrderTrackingId || !OrderMerchantReference) {
+    await logActivity(env, "error", "payment", "Card IPN: Missing tracking or merchant reference", {
+      trackingIdPresent: Boolean(OrderTrackingId),
+      merchantRefPresent: Boolean(OrderMerchantReference),
+    }).catch(() => {});
     throw new WebhookError(
       "MISSING_REFERENCE",
       "Missing Pesapal tracking or merchant reference",
@@ -868,22 +909,67 @@ export async function handlePesapalIPN(
     );
   }
 
-  const authRes = await fetch(`${env.PESAPAL_URL}/api/Auth/RequestToken`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      consumer_key: env.PESAPAL_CONSUMER_KEY,
-      consumer_secret: env.PESAPAL_CONSUMER_SECRET,
-    }),
-  });
+  const pesapalUrl = (env.PESAPAL_URL || "").trim().replace(/\/+$/, "");
+  const consumerKey = (env.PESAPAL_CONSUMER_KEY || "").trim();
+  const consumerSecret = (env.PESAPAL_CONSUMER_SECRET || "").trim();
+  if (!pesapalUrl || !consumerKey || !consumerSecret) {
+    await logActivity(env, "error", "payment", "Card IPN: Pesapal configuration missing", {
+      ref: OrderMerchantReference,
+      hasUrl: Boolean(pesapalUrl),
+      hasKey: Boolean(consumerKey),
+      hasSecret: Boolean(consumerSecret),
+    }).catch(() => {});
+    throw new WebhookError(
+      "PROVIDER_CONFIG_ERROR",
+      "Pesapal configuration missing",
+      500,
+    );
+  }
 
-  if (!authRes.ok) {
-    const errText = await authRes.text();
-    console.error("Pesapal IPN auth error:", authRes.status, errText);
+  let authRes: Response;
+  try {
+    authRes = await fetch(`${pesapalUrl}/api/Auth/RequestToken`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        consumer_key: consumerKey,
+        consumer_secret: consumerSecret,
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch (networkErr) {
+    console.error("Pesapal IPN auth network error:", networkErr);
+    await logActivity(env, "error", "payment", "Card IPN: Pesapal auth network failure", {
+      ref: OrderMerchantReference,
+      error: networkErr instanceof Error ? networkErr.message : String(networkErr),
+    }).catch(() => {});
+    throw new WebhookError(
+      "PROVIDER_AUTH_FAILED",
+      "Pesapal auth request failed",
+      502,
+    );
+  }
+
+  const authRawText = await authRes.text().catch(() => "");
+  let authData: { token?: string; error?: unknown; message?: string } = {};
+  try {
+    authData = JSON.parse(authRawText) as typeof authData;
+  } catch {}
+
+  if (!authRes.ok || hasPesapalApiError(authData.error) || !authData.token) {
+    const detail = formatPesapalApiError(
+      authData.error,
+      authData.message || authRawText || `HTTP ${authRes.status}`,
+    );
+    console.error("Pesapal IPN auth error:", authRes.status, detail);
     await logActivity(env, "error", "payment", "Card IPN: Pesapal auth failed", {
       status: authRes.status,
-      error: errText.slice(0, 500),
-    });
+      ref: OrderMerchantReference,
+      error: detail.slice(0, 500),
+    }).catch(() => {});
     throw new WebhookError(
       "PROVIDER_AUTH_FAILED",
       "Pesapal auth failed",
@@ -891,26 +977,27 @@ export async function handlePesapalIPN(
     );
   }
 
-  const { token } = (await authRes.json()) as { token: string };
+  const token = authData.token;
 
-  const statusRes = await fetch(
-    `${env.PESAPAL_URL}/api/Transactions/GetTransactionStatus?orderTrackingId=${encodeURIComponent(OrderTrackingId)}`,
-    {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/json",
+  let statusRes: Response;
+  try {
+    statusRes = await fetch(
+      `${pesapalUrl}/api/Transactions/GetTransactionStatus?orderTrackingId=${encodeURIComponent(OrderTrackingId)}`,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/json",
+        },
+        signal: AbortSignal.timeout(10000),
       },
-    },
-  );
-
-  if (!statusRes.ok) {
-    const errText = await statusRes.text();
-    console.error("Pesapal status check error:", statusRes.status, errText);
-    await logActivity(env, "error", "payment", "Card IPN: Status check failed", {
-      status: statusRes.status,
-      error: errText.slice(0, 500),
+    );
+  } catch (networkErr) {
+    console.error("Pesapal IPN status network error:", networkErr);
+    await logActivity(env, "error", "payment", "Card IPN: Status check network failure", {
+      ref: OrderMerchantReference,
       orderTrackingId: OrderTrackingId,
-    });
+      error: networkErr instanceof Error ? networkErr.message : String(networkErr),
+    }).catch(() => {});
     throw new WebhookError(
       "PROVIDER_STATUS_FAILED",
       "Transaction status check failed",
@@ -918,7 +1005,8 @@ export async function handlePesapalIPN(
     );
   }
 
-  const statusData = (await statusRes.json()) as {
+  const statusRawText = await statusRes.text().catch(() => "");
+  let statusData: {
     payment_status_description?: string;
     payment_status?: string;
     status_code?: number | string;
@@ -927,15 +1015,56 @@ export async function handlePesapalIPN(
     amount?: number | string;
     currency?: string;
     order_tracking_id?: string;
-  };
+    error?: unknown;
+    message?: string;
+  } = {};
+  try {
+    statusData = JSON.parse(statusRawText) as typeof statusData;
+  } catch {}
 
-  const docs = await firestoreQuery(env, "transactions", "ref", {
+  if (!statusRes.ok || hasPesapalApiError(statusData.error)) {
+    const detail = formatPesapalApiError(
+      statusData.error,
+      statusData.message || statusRawText || `HTTP ${statusRes.status}`,
+    );
+    console.error("Pesapal status check error:", statusRes.status, detail);
+    await logActivity(env, "error", "payment", "Card IPN: Status check failed", {
+      status: statusRes.status,
+      ref: OrderMerchantReference,
+      error: detail.slice(0, 500),
+      orderTrackingId: OrderTrackingId,
+    }).catch(() => {});
+    throw new WebhookError(
+      "PROVIDER_STATUS_FAILED",
+      "Transaction status check failed",
+      502,
+    );
+  }
+
+  let docs = await firestoreQuery(env, "transactions", "ref", {
     stringValue: OrderMerchantReference,
   });
 
   if (docs.length === 0) {
+    const byId = await firestoreGet(
+      env,
+      `transactions/${encodeURIComponent(OrderMerchantReference)}`,
+    );
+    if (byId?.fields) {
+      docs = [
+        {
+          name: byId.name || `transactions/${OrderMerchantReference}`,
+          fields: byId.fields,
+          updateTime: byId.updateTime,
+        },
+      ];
+    }
+  }
+
+  if (docs.length === 0) {
     await logActivity(env, "error", "payment", "Card IPN: Transaction not found", {
       ref: OrderMerchantReference,
+      orderTrackingId: OrderTrackingId,
     });
     throw new WebhookError(
       "TRANSACTION_NOT_FOUND",
@@ -949,12 +1078,40 @@ export async function handlePesapalIPN(
   const txData = convertFromFields(doc.fields);
   const updateTime = typeof doc.updateTime === "string" ? doc.updateTime : undefined;
 
-  const verified = verifyPesapalStatus({
-    bodyTrackingId: OrderTrackingId,
-    bodyMerchantReference: OrderMerchantReference,
-    stored: txData,
-    status: statusData,
-  });
+  let verified;
+  try {
+    verified = verifyPesapalStatus({
+      bodyTrackingId: OrderTrackingId,
+      bodyMerchantReference: OrderMerchantReference,
+      stored: { ...txData, ref: txData.ref || docId },
+      status: statusData,
+    });
+  } catch (err) {
+    if (err instanceof WebhookError) {
+      console.error("[pesapal-ipn] verification failed", {
+        code: err.code,
+        message: err.message,
+        ref: OrderMerchantReference,
+        orderTrackingId: OrderTrackingId,
+        reportedRef: statusData.merchant_reference ?? null,
+        reportedAmount: statusData.amount ?? null,
+        reportedCurrency: statusData.currency ?? null,
+        storedAmount: txData.amount ?? null,
+        storedCurrency: txData.currency ?? null,
+      });
+      await logActivity(env, "error", "payment", `Card IPN rejected: ${err.message}`, {
+        code: err.code,
+        ref: OrderMerchantReference,
+        orderTrackingId: OrderTrackingId,
+        reportedRef: statusData.merchant_reference ?? null,
+        reportedAmount: statusData.amount ?? null,
+        reportedCurrency: statusData.currency ?? null,
+        storedAmount: txData.amount ?? null,
+        storedCurrency: txData.currency ?? null,
+      }).catch(() => {});
+    }
+    throw err;
+  }
 
   const extraFields: Record<string, unknown> = {
     pesapal_tracking_id: OrderTrackingId,
@@ -1004,7 +1161,7 @@ export async function handlePesapalIPN(
   }
 
   return {
-    orderNotificationType: OrderNotificationType,
+    orderNotificationType: rawNotificationType,
     orderTrackingId: OrderTrackingId,
     orderMerchantReference: OrderMerchantReference,
     status: 200,
